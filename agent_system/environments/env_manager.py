@@ -510,6 +510,101 @@ class AppWorldEnvironmentManager(EnvironmentManagerBase):
                 postprocess_text_obs.append(obs)
         return postprocess_text_obs
 
+
+class SubtaskEnvironmentManager(EnvironmentManagerBase):
+    def __init__(self, envs, projection_f, config):
+        self.memory = SimpleMemory()
+        super().__init__(envs, projection_f, config)
+    
+    def reset(self):
+        text_obs, infos = self.envs.reset()
+        
+        # Extract tasks/goals from the environment info
+        self.tasks = []
+        for info in infos:
+            goal = info.get('goal', '')
+            env_name = info.get('env_name', 'subtask')
+            self.tasks.append(f"{env_name}: {goal}" if goal else env_name)
+        
+        self.memory.reset(batch_size=len(text_obs))
+        self.pre_text_obs = text_obs
+        
+        full_text_obs = self.build_text_obs(text_obs, infos, init=True)
+        return {'text': full_text_obs, 'image': None, 'anchor': text_obs}, infos
+    
+    def step(self, text_actions: List[str]):
+        actions, valids = self.projection_f(text_actions, self.envs.get_admissible_commands())
+        
+        text_obs, rewards, dones, infos = self.envs.step(actions)
+        
+        self.memory.store({'text_obs': self.pre_text_obs, 'action': actions})
+        self.pre_text_obs = text_obs
+        
+        full_text_obs = self.build_text_obs(text_obs, infos)
+        
+        # Add action validity to infos
+        for i, info in enumerate(infos):
+            info['is_action_valid'] = to_numpy(valids[i])
+        
+        next_observations = {'text': full_text_obs, 'image': None, 'anchor': text_obs}
+        rewards = to_numpy(rewards)
+        dones = to_numpy(dones)
+        
+        return next_observations, rewards, dones, infos
+    
+    def build_text_obs(self, text_obs: List[str], infos: List[Dict], init: bool = False) -> List[str]:
+        """Build text observation for subtask environments."""
+        postprocess_text_obs = []
+        
+        if not init and self.config.env.history_length > 0:
+            memory_contexts, valid_lens = self.memory.fetch(
+                self.config.env.history_length,
+                obs_key="text_obs",
+                action_key="action"
+            )
+        
+        for i in range(len(text_obs)):
+            available_actions = infos[i].get('available_actions', [])
+            formatted_actions = ", ".join(f"'{action}'" for action in available_actions)
+            
+            if init or self.config.env.history_length <= 0:
+                # No history template
+                obs = f"""You are an expert autonomous agent operating in a web-based subtask environment.
+Your task is to: {self.tasks[i]}
+
+Current observation: {text_obs[i]}
+Available actions: [{formatted_actions}]
+
+Now it's your turn to take one action for the current step.
+You should first reason step-by-step about the current situation, then think carefully which action best advances toward the goal. This reasoning process MUST be enclosed within <think> </think> tags. Once you've finished your reasoning, you should choose an action for the current step and present it within <action> </action> tags."""
+            else:
+                # With history template
+                action_history = ""
+                valid_history_length = min(valid_lens[i], len(memory_contexts[i]))
+                
+                for j in range(valid_history_length):
+                    step_obs = memory_contexts[i][j]['text_obs']
+                    step_action = memory_contexts[i][j]['action']
+                    action_history += f"Step {j+1} - Observation: {step_obs}\nAction: {step_action}\n\n"
+                
+                obs = f"""You are an expert autonomous agent operating in a web-based subtask environment.
+Your task is to: {self.tasks[i]}
+
+Prior to this step, you have already taken {valid_history_length} step(s). Below are the most recent {valid_history_length} observations and the corresponding actions you took:
+
+{action_history.strip()}
+
+You are now at step {valid_history_length + 1} and your current observation is: {text_obs[i]}
+Available actions: [{formatted_actions}]
+
+Now it's your turn to take one action for the current step.
+You should first reason step-by-step about the current situation, then think carefully which action best advances toward the goal. This reasoning process MUST be enclosed within <think> </think> tags. Once you've finished your reasoning, you should choose an action for the current step and present it within <action> </action> tags."""
+            
+            postprocess_text_obs.append(obs)
+        
+        return postprocess_text_obs
+
+
 def make_envs(config):
     """
     Create enviroments 
@@ -593,6 +688,38 @@ def make_envs(config):
         projection_f = partial(appworld_projection)
         envs = AppWorldEnvironmentManager(_envs, projection_f, config)
         val_envs = AppWorldEnvironmentManager(_val_envs, projection_f, config)
+        return envs, val_envs
+    elif "subtask" in config.env.env_name.lower():
+        from agent_system.environments.env_package.subtask import build_subtask_envs, subtask_projection
+        
+        env_kwargs = {
+            'headless': config.env.get('headless', True),
+            'viewport_width': config.env.get('viewport_width', 1280),
+            'viewport_height': config.env.get('viewport_height', 720),
+            'action_subsets': config.env.get('action_subsets', ['coord', 'click', 'type', 'scroll', 'key']),
+            'allow_multiple_actions': config.env.get('allow_multiple_actions', False),
+            'static_port': config.env.get('static_port', 3000)
+        }
+        
+        _envs = build_subtask_envs(
+            seed=config.env.seed,
+            env_num=config.data.train_batch_size,
+            group_n=group_n,
+            is_train=True,
+            env_kwargs=env_kwargs
+        )
+        
+        _val_envs = build_subtask_envs(
+            seed=config.env.seed + 1000,
+            env_num=config.data.val_batch_size,
+            group_n=1,
+            is_train=False,
+            env_kwargs=env_kwargs
+        )
+        
+        projection_f = partial(subtask_projection)
+        envs = SubtaskEnvironmentManager(_envs, projection_f, config)
+        val_envs = SubtaskEnvironmentManager(_val_envs, projection_f, config)
         return envs, val_envs
     else:
         print("Environment not supported")

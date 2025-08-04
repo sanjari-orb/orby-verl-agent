@@ -1,5 +1,5 @@
 #!/bin/bash
-
+conda
 # Displays information on how to use script
 helpFunction()
 {
