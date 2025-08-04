@@ -35,7 +35,7 @@ try:
     )
     from orby.digitalagent.utils import env_utils
     from orby.digitalagent.utils import action_parsing_utils
-    from orby.digitalagent.actions.browsergym_actions import BrowserGymActionSet
+    from orby.digitalagent.actions.browsergym_actions import BrowserGymActions
     from browsergym.core.action.highlevel import HighLevelActionSet
     import browsergym.visualwebarena
     import browsergym.workarena
@@ -120,7 +120,7 @@ class SubtaskWorker:
             
             # Setup action mapping
             action_set = HighLevelActionSet(
-                subsets=self.env_kwargs.get('action_subsets', ['coord', 'click', 'type', 'scroll', 'key']),
+                subsets=self.env_kwargs.get('action_subsets', ["chat", "infeas", "coord"]),
                 strict=False,
                 multiaction=self.env_kwargs.get('allow_multiple_actions', False),
                 demo_mode="off",
@@ -139,7 +139,7 @@ class SubtaskWorker:
                 self.server_handler = None
             raise e
     
-    def reset(self, env_name: str) -> Tuple[str, Dict[str, Any]]:
+    def reset(self, env_name: str) -> Tuple[Dict[str, Any], Dict[str, Any]]:
         """Reset the environment with a specific subtask environment."""
         # Clean up previous environment if different
         if self.current_env_name != env_name:
@@ -153,16 +153,15 @@ class SubtaskWorker:
         # Reset the environment
         obs, info = self.env.reset()
         
-        # Process observation for consistency with other envs
-        text_obs = self._extract_text_observation(obs)
+        # Return raw observation and enhanced info
         info = dict(info or {})
         info['goal'] = obs.get('goal', '')
         info['available_actions'] = self._get_available_actions()
         info['env_name'] = env_name
         
-        return text_obs, info
+        return obs, info
     
-    def step(self, action: str) -> Tuple[str, float, bool, Dict[str, Any]]:
+    def step(self, action: str) -> Tuple[Dict[str, Any], float, bool, Dict[str, Any]]:
         """Execute a step in the environment."""
         if self.env is None:
             raise RuntimeError("Environment not initialized. Call reset() first.")
@@ -170,9 +169,6 @@ class SubtaskWorker:
         try:
             obs, reward, terminated, truncated, info = self.env.step(action)
             done = terminated or truncated
-            
-            # Process observation
-            text_obs = self._extract_text_observation(obs)
             
             # Process info
             info = dict(info or {})
@@ -188,27 +184,13 @@ class SubtaskWorker:
                 info['won'] = False
                 reward = 0.0
                 
-            return text_obs, reward, done, info
+            return obs, reward, done, info
             
         except Exception as e:
             logger.error(f"Error during step: {e}")
-            # Return safe defaults on error
-            return "", 0.0, True, {'error': str(e), 'available_actions': []}
+            # Return safe defaults on error - empty dict for obs
+            return {}, 0.0, True, {'error': str(e), 'available_actions': []}
     
-    def _extract_text_observation(self, obs: Dict[str, Any]) -> str:
-        """Extract text observation from the BrowserGym observation."""
-        if isinstance(obs, dict):
-            # Primary text sources in order of preference
-            if 'text' in obs and obs['text']:
-                return obs['text']
-            elif 'goal' in obs:
-                return f"Goal: {obs['goal']}"
-            elif 'last_action' in obs:
-                return f"Last action: {obs['last_action']}"
-            else:
-                return "No text observation available"
-        else:
-            return str(obs)
     
     def _get_available_actions(self) -> List[str]:
         """Get available actions for the current state."""
@@ -285,11 +267,7 @@ class SubtaskMultiProcessEnv(gym.Env):
             
         # Define available subtask environments
         self.available_envs = [
-            "browsergym/subtaskbench.online.shopping",
-            "browsergym/subtaskbench.online.form_filling", 
-            "browsergym/subtaskbench.online.navigation",
-            "browsergym/subtaskbench.static.calculator",
-            "browsergym/subtaskbench.static.todo_app"
+            f"browsergym/subtaskbench.online.{i}" for i in range(239)
         ]
         
         if not self.is_train:
@@ -301,7 +279,7 @@ class SubtaskMultiProcessEnv(gym.Env):
             
         logger.info(f"SubtaskMultiProcessEnv initialized with {len(self.env_indices)} environments")
     
-    def reset(self) -> Tuple[List[str], List[Dict[str, Any]]]:
+    def reset(self) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
         """Reset all environments with randomly selected subtask environments."""
         # Select random environments for each worker group
         selected_envs = []
@@ -326,7 +304,7 @@ class SubtaskMultiProcessEnv(gym.Env):
             
         return obs_list, info_list
     
-    def step(self, actions: List[str]) -> Tuple[List[str], List[float], List[bool], List[Dict[str, Any]]]:
+    def step(self, actions: List[str]) -> Tuple[List[Dict[str, Any]], List[float], List[bool], List[Dict[str, Any]]]:
         """Execute actions in all environments."""
         if len(actions) != self.num_processes:
             raise ValueError(f'Expected {self.num_processes} actions, got {len(actions)}')
