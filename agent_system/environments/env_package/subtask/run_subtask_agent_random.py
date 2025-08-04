@@ -69,6 +69,66 @@ def truncate_field(value: Any, max_length: int = 200) -> str:
         return str(value)
 
 
+def build_and_print_action_data_from_obs_list(obs_list, action_string: str, before_state=None, reward: float = 0.0, done: bool = False, title_prefix: str = "Action Data"):
+    """Build and print action_data for all observations in obs_list."""
+    if not TRAJECTORY_UTILS_AVAILABLE or not obs_list:
+        return before_state
+    
+    updated_before_state = before_state
+    
+    for i, obs in enumerate(obs_list):
+        if isinstance(obs, dict):
+            try:
+                # Create after_state from the raw observation
+                after_state = record_utils.record_web_state_from_browser_gym_observation(
+                    observation=obs,
+                    reward=reward,
+                    terminated=done,
+                    truncated=False  # Assume not truncated for simplicity
+                )
+                
+                # Create a simple agent state (empty since we don't have LLM interactions)
+                agent_state = action_data_pb2.AgentState()
+                
+                # Build action_data
+                action_data = record_utils.record_action_data_from_browser_gym_interaction(
+                    domain=obs.get('url', 'localhost').split('/')[2] if 'url' in obs else "localhost",
+                    action_string=action_string,
+                    after_state=after_state,
+                    before_state=before_state if i == 0 else None,  # Only use before_state for first obs
+                    agent_state=agent_state
+                )
+                
+                # Print action_data fields
+                print_action_data_fields(action_data, f"{title_prefix} - Obs[{i}]")
+                
+                # Update before_state for next iteration (use first obs)
+                if i == 0:
+                    updated_before_state = after_state
+                    
+            except Exception as e:
+                print(f"⚠️  Could not build action_data for obs[{i}]: {e}")
+                logger.debug(f"Action data error for obs[{i}]: {e}", exc_info=True)
+    
+    return updated_before_state
+
+
+def print_obs_list(obs_list, title: str = "Observations"):
+    """Print all observations with their keys and basic info."""
+    print(f"📝 {title}: {len(obs_list)} total")
+    for i, obs in enumerate(obs_list):
+        if isinstance(obs, dict):
+            print(f"📝 Obs[{i}] keys: {list(obs.keys())}")
+            # Show goal if available
+            if 'goal' in obs:
+                print(f"📝 Obs[{i}] goal: {obs['goal']}")
+            # Show URL if available
+            if 'url' in obs:
+                print(f"📝 Obs[{i}] URL: {obs['url']}")
+        else:
+            print(f"📝 Obs[{i}] type: {type(obs)}")
+
+
 def print_webstate_fields(web_state, title: str = "WebState"):
     """Print WebState fields with truncation for large data."""
     print(f"\n📋 {title}")
@@ -261,28 +321,26 @@ def run_single_episode(env, policy, max_steps: int = 50):
     print(f"🌐 Environment: {info.get('env_name', 'Unknown')}")
     
     # Show all raw observations
-    print(f"📝 Total observations: {len(obs_list)}")
-    for i, obs in enumerate(obs_list):
-        if isinstance(obs, dict):
-            print(f"📝 Obs[{i}] keys: {list(obs.keys())}")
-            # Show goal from raw obs if available
-            if 'goal' in obs:
-                print(f"📝 Obs[{i}] goal: {obs['goal']}")
-        else:
-            print(f"📝 Obs[{i}] type: {type(obs)}")
+    print_obs_list(obs_list, "Initial observations")
     
     step_count = 0
     total_reward = 0
     before_state = None
     
-    # Try to create initial state from first raw observation if available
-    if TRAJECTORY_UTILS_AVAILABLE and obs_list and len(obs_list) > 0 and isinstance(obs_list[0], dict):
-        try:
-            before_state = record_utils.record_web_state_from_browser_gym_observation(obs_list[0])
-            print(f"✅ Created initial web state from obs[0]")
-        except Exception as e:
-            print(f"⚠️  Could not create initial web state from obs[0]: {e}")
-            before_state = None
+    # Try to create initial states and print action_data for all observations
+    before_state = build_and_print_action_data_from_obs_list(
+        obs_list=obs_list,
+        action_string="<initial_state>",
+        before_state=None,
+        reward=0.0,
+        done=False,
+        title_prefix="Initial State"
+    )
+    
+    if before_state:
+        print(f"✅ Created initial web state from obs for tracking")
+    else:
+        print(f"⚠️  Could not create initial web state for tracking")
     
     while step_count < max_steps:
         # Get available actions
@@ -297,7 +355,7 @@ def run_single_episode(env, policy, max_steps: int = 50):
         
         # Execute action
         try:
-            obs_list, reward_list, done_list, info_list = env.step([action])
+            obs_list, reward_list, done_list, info_list = env.step([action] * env.group_n)
             
             # Get raw observation and other data
             raw_obs = obs_list[0] if obs_list else {}
@@ -311,50 +369,17 @@ def run_single_episode(env, policy, max_steps: int = 50):
             print(f"💰 Reward: {reward} (Total: {total_reward})")
             
             # Show all raw observations after step
-            print(f"📝 Total observations after step: {len(obs_list)}")
-            for i, obs in enumerate(obs_list):
-                if isinstance(obs, dict):
-                    print(f"📝 Obs[{i}] keys: {list(obs.keys())}")
-                    if 'url' in obs:
-                        print(f"📝 Obs[{i}] URL: {obs['url']}")
-                else:
-                    print(f"📝 Obs[{i}] type: {type(obs)}")
+            print_obs_list(obs_list, f"Observations after step {step_count}")
             
             # Try to build action_data from all raw observations
-            if TRAJECTORY_UTILS_AVAILABLE and obs_list:
-                for i, obs in enumerate(obs_list):
-                    if isinstance(obs, dict):
-                        try:
-                            # Create after_state from the raw observation
-                            after_state = record_utils.record_web_state_from_browser_gym_observation(
-                                observation=obs,
-                                reward=reward,
-                                terminated=done,
-                                truncated=False  # Assume not truncated for simplicity
-                            )
-                            
-                            # Create a simple agent state (empty since we don't have LLM interactions)
-                            agent_state = action_data_pb2.AgentState()
-                            
-                            # Build action_data
-                            action_data = record_utils.record_action_data_from_browser_gym_interaction(
-                                domain=obs.get('url', 'localhost').split('/')[2] if 'url' in obs else "localhost",
-                                action_string=action,
-                                after_state=after_state,
-                                before_state=before_state if i == 0 else None,  # Only use before_state for first obs
-                                agent_state=agent_state
-                            )
-                            
-                            # Print action_data fields
-                            print_action_data_fields(action_data, f"Action Data for Step {step_count}, Obs[{i}]")
-                            
-                            # Update before_state for next iteration (use first obs)
-                            if i == 0:
-                                before_state = after_state
-                                
-                        except Exception as e:
-                            print(f"⚠️  Could not build action_data for obs[{i}]: {e}")
-                            logger.debug(f"Action data error for obs[{i}]: {e}", exc_info=True)
+            before_state = build_and_print_action_data_from_obs_list(
+                obs_list=obs_list,
+                action_string=action,
+                before_state=before_state,
+                reward=reward,
+                done=done,
+                title_prefix=f"Action Data for Step {step_count}"
+            )
             
             if info.get('won', False):
                 print("🎉 Task completed successfully!")
@@ -392,13 +417,15 @@ def main():
         'action_subsets': ["chat", "infeas", "coord"],
         'allow_multiple_actions': False
     }
+
+    group_n = 2
     
     # Build environment with 1 worker for simplicity
     try:
         env = build_subtask_envs(
             seed=42,
             env_num=1,
-            group_n=1,
+            group_n=group_n,
             is_train=False,  # Use evaluation mode for fewer environments
             env_kwargs=env_config
         )
