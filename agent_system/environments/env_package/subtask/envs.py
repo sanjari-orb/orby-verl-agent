@@ -59,7 +59,7 @@ def find_unused_port():
 class SubtaskPromptBuilder:
     """A prompt builder that creates text observations for subtask environments using copied SvaV3 functionality."""
     
-    def __init__(self, action_history_length: int = 3):
+    def __init__(self, action_history_length: int = 2):
         if not DIGITAL_AGENT_AVAILABLE:
             raise ImportError("Digital agent components required for SubtaskPromptBuilder")
             
@@ -141,7 +141,7 @@ class SubtaskPromptBuilder:
         
         # Create history and image dict
         image_dict, history_str = self._create_history_str()
-        print(image_dict)
+
         # Prepare variables for prompt rendering
         variables = {
             "goal": self.goal,
@@ -494,7 +494,7 @@ class SubtaskWorker:
             
         if self.server_handler:
             try:
-                self.server_handler.close()
+                self.server_handler.cleanup()
             except:
                 pass
             self.server_handler = None
