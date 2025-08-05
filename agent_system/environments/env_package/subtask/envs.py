@@ -39,6 +39,8 @@ try:
     from browsergym.core.action.highlevel import HighLevelActionSet
     import browsergym.visualwebarena
     import browsergym.workarena
+    from orby.digitalagent.prompts.default import sva_v3 as prompts
+    from orby.digitalagent.agent.utils import prompt_to_messages
     DIGITAL_AGENT_AVAILABLE = True
 except ImportError as e:
     logger.warning(f"Digital agent components not available: {e}")
@@ -54,7 +56,213 @@ def find_unused_port():
     return port
 
 
-@ray.remote(num_cpus=0.2)
+class SubtaskPromptBuilder:
+    """A prompt builder that creates text observations for subtask environments using copied SvaV3 functionality."""
+    
+    def __init__(self, action_history_length: int = 3):
+        if not DIGITAL_AGENT_AVAILABLE:
+            raise ImportError("Digital agent components required for SubtaskPromptBuilder")
+            
+        # Initialize action hints from BrowserGymActions
+        from orby.digitalagent.actions.browsergym_actions import BrowserGymActions
+        self.action_hints = BrowserGymActions.print_docstrings()
+        
+        # Initialize history tracking
+        self.goal = None
+        self.screenshot_history = []
+        self.response_history = []
+        # The action history length (follow SvaV3 convention)
+        self.action_history_length = (
+            action_history_length if action_history_length >= 0 else -1
+        )
+    
+    def _create_history_str(self) -> tuple[dict, str]:
+        """
+        Create a string representation of the action history (copied from SvaV3).
+        
+        Returns:
+            tuple[dict, str]: The image dictionary and the history string
+        """
+        history_str = ""
+        image_dict = {}
+        
+        if len(self.response_history) == 0:
+            return image_dict, history_str
+        
+        # Follow SvaV3 logic: len(screenshot_history) - 1 should equal len(response_history)
+        # because screenshot_history includes current screenshot
+        for i, (screenshot, (thought, action)) in enumerate(
+            zip(self.screenshot_history[:-1], self.response_history)
+        ):
+            # Add the screenshot to the image dictionary for prompt rendering
+            image_name = f"screenshot_{i+1}"
+            image_dict[image_name] = screenshot
+            
+            # Add the thought and action to the history string
+            history_str += f"Step {i+1}:\n"
+            history_str += f"<image:{image_name}>"
+            history_str += f"<thought>{thought}</thought>\n"
+            history_str += f"<action>{action}</action>\n"
+            history_str += "\n"
+        
+        # Remove the last newline
+        history_str = history_str.rstrip()
+        
+        return image_dict, history_str
+    
+    def _prepare_prompt_variables(self, obs: Dict[str, Any]) -> Dict[str, Any]:
+        """Prepare common variables for prompt rendering.
+        
+        Args:
+            obs: BrowserGym observation dictionary
+            
+        Returns:
+            Tuple of (variables dict, goal, screenshots) for prompt rendering
+            screenshots: List of last action_history_length screenshots
+        """
+        # Extract goal and screenshot from observation
+        goal = obs.get('goal', 'Complete the task')
+        screenshot = obs.get('screenshot', None)
+        
+        if screenshot is None:
+            return {}, goal, []
+        
+        # Update the agent state similar to how SvaV3 does it
+        self.goal = goal
+        
+        # Add screenshot to history (similar to SvaV3 update method)
+        self.screenshot_history.append(screenshot)
+        # Limit screenshot history based on action_history_length
+        # Keep action_history_length + 1 screenshots (current + history)
+        if self.action_history_length > 0:
+            self.screenshot_history = self.screenshot_history[
+                -(self.action_history_length + 1) :
+            ]
+        
+        # Create history and image dict
+        image_dict, history_str = self._create_history_str()
+        print(image_dict)
+        # Prepare variables for prompt rendering
+        variables = {
+            "goal": self.goal,
+            "action_hints": self.action_hints,
+            "current_screenshot": screenshot,
+            "history": history_str,
+        }
+        variables.update(image_dict)
+        
+        return variables
+    
+    def update_response_history(self, thinking: str, action: str):
+        """Update the response history with thinking and action, similar to SvaV3.
+        
+        Args:
+            thinking: The thinking/reasoning from the agent response
+            action: The action from the agent response
+        """
+        if self.action_history_length != 0:
+            self.response_history.append([thinking, action])
+            # Limit response history based on action_history_length
+            if self.action_history_length > 0:
+                self.response_history = self.response_history[
+                    -self.action_history_length :
+                ]
+    
+    def reset(self, goal: str = None):
+        """Reset the prompt builder state for a new task.
+        
+        Args:
+            goal: Optional goal to set for the new task
+        """
+        if goal is not None:
+            self.goal = goal
+        self.screenshot_history = []
+        self.response_history = []
+    
+    def _process_image_entries_in_messages(self, messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Process messages to handle nested image URL keys.
+        
+        This function looks for image entries in messages that might have nested 'url' keys
+        created by prepare_image_input in digital-agent, and flattens them to use 'image_url'
+        directly. Modifies messages in place.
+        
+        Args:
+            messages: List of message dictionaries (modified in place)
+            
+        Returns:
+            The same messages list (for convenience)
+        """
+        for message in messages:
+            # Check if message has 'content' and it's a list (multimodal content)
+            if 'content' in message and isinstance(message['content'], list):
+                for content_item in message['content']:
+                    if isinstance(content_item, dict):
+                        # Handle image entries with nested url key
+                        if (content_item.get('type') == 'image_url' and 
+                            'image_url' in content_item and 
+                            isinstance(content_item['image_url'], dict) and 
+                            'url' in content_item['image_url']):
+                            
+                            # Extract the URL and flatten the structure in place
+                            url_value = content_item['image_url']['url']
+                            content_item['image_url'] = url_value
+        
+        return messages
+    
+    def build_executor_prompt(self, obs: Dict[str, Any]) -> Dict[str, Any]:
+        """Build executor prompt using SvaV3's prompt building functionality.
+        
+        Args:
+            obs: BrowserGym observation dictionary
+            
+        Returns:
+            Dictionary containing:
+            - prompt: rendered prompt string
+            - images: dictionary of images for the prompt
+            - messages: formatted messages for model input
+            - prompt_type: 'executor'
+        """
+        variables = self._prepare_prompt_variables(obs)
+        
+        # Use SvaV3's prompt rendering to create the executor prompt
+        prompt, images = prompts.render(**variables, block="executor")
+
+        # Convert to messages format
+        messages = prompt_to_messages(prompt, images=images)
+        
+        # Process messages to handle nested image URL keys
+        processed_messages = self._process_image_entries_in_messages(messages)
+        
+        return processed_messages
+        
+    def build_reward_model_prompt(self, obs: Dict[str, Any]) -> Dict[str, Any]:
+        """Build reward model prompt using SvaV3's prompt building functionality.
+        
+        Args:
+            obs: BrowserGym observation dictionary
+            
+        Returns:
+            Dictionary containing:
+            - prompt: rendered prompt string
+            - images: dictionary of images for the prompt
+            - messages: formatted messages for model input
+            - prompt_type: 'reward_model'
+        """
+        variables = self._prepare_prompt_variables(obs)
+        
+        # Use SvaV3's prompt rendering to create the reward model prompt
+        prompt, images = prompts.render(**variables, block="reward_model")
+        
+        # Convert to messages format
+        messages = prompt_to_messages(prompt, images=images)
+        
+        # Process messages to handle nested image URL keys
+        processed_messages = self._process_image_entries_in_messages(messages)
+        
+        return processed_messages            
+
+
+@ray.remote(num_cpus=1)
 class SubtaskWorker:
     """Ray remote actor for subtask environments."""
     
@@ -74,6 +282,19 @@ class SubtaskWorker:
             'width': env_kwargs.get('viewport_width', 1280),
             'height': env_kwargs.get('viewport_height', 720)
         }
+        
+        # Initialize the prompt builder that uses SvaV3's functionality
+        self.use_prompt_obs = env_kwargs.get('use_prompt_observations', False)
+        self.prompt_types = env_kwargs.get('prompt_types', ['executor'])  # ['executor', 'reward_model', 'both']
+        try:
+            if self.use_prompt_obs:
+                self.prompt_builder = SubtaskPromptBuilder()
+            else:
+                self.prompt_builder = None
+        except Exception as e:
+            logger.warning(f"Failed to initialize SubtaskPromptBuilder: {e}")
+            self.prompt_builder = None
+            self.use_prompt_obs = False
         
     def _setup_environment(self, env_name: str) -> gym.Env:
         """Setup a subtask environment with proper server handling."""
@@ -139,7 +360,7 @@ class SubtaskWorker:
                 self.server_handler = None
             raise e
     
-    def reset(self, env_name: str) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    def reset(self, env_name: str) -> Tuple[Any, Dict[str, Any]]:
         """Reset the environment with a specific subtask environment."""
         # Clean up previous environment if different
         if self.current_env_name != env_name:
@@ -153,15 +374,21 @@ class SubtaskWorker:
         # Reset the environment
         obs, info = self.env.reset()
         
-        # Return raw observation and enhanced info
+        # Return observation (raw or text) and enhanced info
         info = dict(info or {})
         info['goal'] = obs.get('goal', '')
         info['available_actions'] = self._get_available_actions()
         info['env_name'] = env_name
         
-        return obs, info
+        if self.use_prompt_obs:
+            # Convert to prompt observations using SvaV3's prompt building
+            prompt_obs = self._convert_obs_to_prompts(obs)
+            return prompt_obs, info
+        else:
+            # Return raw observation
+            return obs, info
     
-    def step(self, action: str) -> Tuple[Dict[str, Any], float, bool, Dict[str, Any]]:
+    def step(self, action: str) -> Tuple[Any, float, bool, Dict[str, Any]]:
         """Execute a step in the environment."""
         if self.env is None:
             raise RuntimeError("Environment not initialized. Call reset() first.")
@@ -183,14 +410,69 @@ class SubtaskWorker:
             else:
                 info['won'] = False
                 reward = 0.0
-                
-            return obs, reward, done, info
+            
+            if self.use_prompt_obs:
+                # Convert to prompt observations using SvaV3's prompt building
+                prompt_obs = self._convert_obs_to_prompts(obs)
+                return prompt_obs, reward, done, info
+            else:
+                # Return raw observation
+                return obs, reward, done, info
             
         except Exception as e:
             logger.error(f"Error during step: {e}")
-            # Return safe defaults on error - empty dict for obs
-            return {}, 0.0, True, {'error': str(e), 'available_actions': []}
+            # Return safe defaults on error
+            if self.use_prompt_obs:
+                error_prompt = {
+                    'prompt': "Error occurred during step",
+                    'images': {},
+                    'messages': [{'role': 'user', 'content': "Error occurred during step"}]
+                }
+                if 'both' in self.prompt_types:
+                    return {'executor': error_prompt, 'reward_model': error_prompt}, 0.0, True, {'error': str(e), 'available_actions': []}
+                else:
+                    return {self.prompt_types[0]: error_prompt}, 0.0, True, {'error': str(e), 'available_actions': []}
+            else:
+                return {}, 0.0, True, {'error': str(e), 'available_actions': []}
     
+    def _convert_obs_to_prompts(self, obs: Dict[str, Any]) -> Dict[str, Any]:
+        """Convert raw BrowserGym observation to prompts using SvaV3's prompt building."""
+        if self.prompt_builder is not None:
+            try:
+                result = {}
+                
+                for prompt_type in self.prompt_types:
+                    if prompt_type == 'both':
+                        # Build both prompts and merge into result
+                        both_prompts = self.prompt_builder.build_both_prompts(obs)
+                        result.update(both_prompts)
+                    elif prompt_type == 'executor':
+                        result['executor'] = self.prompt_builder.build_executor_prompt(obs)
+                    elif prompt_type == 'reward_model':
+                        result['reward_model'] = self.prompt_builder.build_reward_model_prompt(obs)
+                
+                return result
+                
+            except Exception as e:
+                logger.warning(f"Failed to convert obs to prompts using SvaV3: {e}")
+        
+        # Fallback to simple structure
+        goal = obs.get('goal', 'Complete the task') if isinstance(obs, dict) else str(obs)
+        fallback_prompt = {
+            'prompt': f"Goal: {goal}",
+            'images': {},
+            'messages': [{'role': 'user', 'content': f"Goal: {goal}"}]
+        }
+        
+        result = {}
+        for prompt_type in self.prompt_types:
+            if prompt_type == 'both':
+                result['executor'] = {**fallback_prompt, 'prompt_type': 'executor'}
+                result['reward_model'] = {**fallback_prompt, 'prompt_type': 'reward_model'}
+            elif prompt_type in ['executor', 'reward_model']:
+                result[prompt_type] = {**fallback_prompt, 'prompt_type': prompt_type}
+        
+        return result
     
     def _get_available_actions(self) -> List[str]:
         """Get available actions for the current state."""
@@ -255,7 +537,7 @@ class SubtaskMultiProcessEnv(gym.Env):
             'headless': True,
             'viewport_width': 1280,
             'viewport_height': 720,
-            'action_subsets': ['coord', 'click', 'type', 'scroll', 'key'],
+            'action_subsets': ["chat", "infeas", "coord"],
             'allow_multiple_actions': False
         }
         
@@ -279,8 +561,18 @@ class SubtaskMultiProcessEnv(gym.Env):
             
         logger.info(f"SubtaskMultiProcessEnv initialized with {len(self.env_indices)} environments")
     
-    def reset(self) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
-        """Reset all environments with randomly selected subtask environments."""
+    def reset(self) -> Tuple[List[Any], List[Dict[str, Any]]]:
+        """Reset all environments with randomly selected subtask environments.
+        
+        Returns:
+            Tuple containing:
+            - List of observations (raw dicts or prompt dicts depending on use_prompt_observations setting)
+            - List of info dictionaries
+            
+        When use_prompt_observations=True, observations are dictionaries with keys like:
+        - 'executor': {'prompt': str, 'images': dict, 'messages': list}
+        - 'reward_model': {'prompt': str, 'images': dict, 'messages': list}
+        """
         # Select random environments for each worker group
         selected_envs = []
         for i in range(self.env_num):
@@ -304,8 +596,23 @@ class SubtaskMultiProcessEnv(gym.Env):
             
         return obs_list, info_list
     
-    def step(self, actions: List[str]) -> Tuple[List[Dict[str, Any]], List[float], List[bool], List[Dict[str, Any]]]:
-        """Execute actions in all environments."""
+    def step(self, actions: List[str]) -> Tuple[List[Any], List[float], List[bool], List[Dict[str, Any]]]:
+        """Execute actions in all environments.
+        
+        Args:
+            actions: List of action strings to execute
+            
+        Returns:
+            Tuple containing:
+            - List of observations (raw dicts or prompt dicts depending on use_prompt_observations setting)
+            - List of rewards
+            - List of done flags
+            - List of info dictionaries
+            
+        When use_prompt_observations=True, observations are dictionaries with keys like:
+        - 'executor': {'prompt': str, 'images': dict, 'messages': list}
+        - 'reward_model': {'prompt': str, 'images': dict, 'messages': list}
+        """
         if len(actions) != self.num_processes:
             raise ValueError(f'Expected {self.num_processes} actions, got {len(actions)}')
             

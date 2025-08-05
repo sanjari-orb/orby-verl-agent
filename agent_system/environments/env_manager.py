@@ -19,9 +19,12 @@ import torch
 import numpy as np
 from functools import partial
 import os
+import logging
 from agent_system.environments.prompts import *
 from agent_system.environments.base import EnvironmentManagerBase, to_numpy
 from agent_system.memory import SimpleMemory
+
+logger = logging.getLogger(__name__)
 
 def parse_gamefile(infos):
     gamefile = []
@@ -515,9 +518,17 @@ class SubtaskEnvironmentManager(EnvironmentManagerBase):
     def __init__(self, envs, projection_f, config):
         self.memory = SimpleMemory()
         super().__init__(envs, projection_f, config)
+        
+        # Initialize SvaV3 prompt builder
+        try:
+            from agent_system.environments.env_package.subtask.envs import SubtaskPromptBuilder
+            self.prompt_builder = SubtaskPromptBuilder()
+        except ImportError as e:
+            logger.warning(f"Could not import SubtaskPromptBuilder: {e}")
+            self.prompt_builder = None
     
     def reset(self):
-        text_obs, infos = self.envs.reset()
+        raw_obs, infos = self.envs.reset()
         
         # Extract tasks/goals from the environment info
         self.tasks = []
@@ -526,84 +537,161 @@ class SubtaskEnvironmentManager(EnvironmentManagerBase):
             env_name = info.get('env_name', 'subtask')
             self.tasks.append(f"{env_name}: {goal}" if goal else env_name)
         
-        self.memory.reset(batch_size=len(text_obs))
-        self.pre_text_obs = text_obs
+        # Reset prompt builder for new episode
+        if self.prompt_builder:
+            self.prompt_builder.reset(goal=self.tasks[0] if self.tasks else None)
         
-        full_text_obs = self.build_text_obs(text_obs, infos, init=True)
-        return {'text': full_text_obs, 'image': None, 'anchor': text_obs}, infos
+        self.memory.reset(batch_size=len(raw_obs))
+        self.pre_raw_obs = raw_obs
+        obs = self.build_executor_prompts(raw_obs)
+        # Return raw observations directly
+        return obs, infos
     
     def step(self, text_actions: List[str]):
+        """Execute step and return raw observations."""
+        # Parse agent responses and update response history
+        if self.prompt_builder:
+            for text_action in text_actions:
+                thinking, action = self._parse_agent_response(text_action)
+                self.prompt_builder.update_response_history(thinking, action)
+        
         actions, valids = self.projection_f(text_actions, self.envs.get_admissible_commands())
         
-        text_obs, rewards, dones, infos = self.envs.step(actions)
+        raw_obs, rewards, dones, infos = self.envs.step(actions)
         
-        self.memory.store({'text_obs': self.pre_text_obs, 'action': actions})
-        self.pre_text_obs = text_obs
-        
-        full_text_obs = self.build_text_obs(text_obs, infos)
+        self.memory.store({'raw_obs': self.pre_raw_obs, 'action': actions})
+        self.pre_raw_obs = raw_obs
         
         # Add action validity to infos
         for i, info in enumerate(infos):
             info['is_action_valid'] = to_numpy(valids[i])
         
-        next_observations = {'text': full_text_obs, 'image': None, 'anchor': text_obs}
+        # Return raw observations directly
+        next_observations = self.build_executor_prompts(raw_obs)
         rewards = to_numpy(rewards)
         dones = to_numpy(dones)
         
         return next_observations, rewards, dones, infos
     
-    def build_text_obs(self, text_obs: List[str], infos: List[Dict], init: bool = False) -> List[str]:
-        """Build text observation for subtask environments."""
+    def _parse_agent_response(self, text_action: str) -> tuple[str, str]:
+        """Parse agent response to extract thinking and action components.
+        
+        Args:
+            text_action: Agent response string that may contain <think>...</think> and <action>...</action>
+            
+        Returns:
+            Tuple of (thinking, action) strings
+        """
+        import re
+        
+        # Extract thinking component
+        think_match = re.search(r'<think>(.*?)</think>', text_action, re.DOTALL)
+        thinking = think_match.group(1).strip() if think_match else ""
+        
+        # Extract action component
+        action_match = re.search(r'<action>(.*?)</action>', text_action, re.DOTALL)
+        action = action_match.group(1).strip() if action_match else text_action.strip()
+        
+        return thinking, action
+    
+    def build_executor_prompts(self, raw_obs: List[Dict[str, Any]]) -> Dict[str, List[Any]]:
+        """Build executor prompts from raw observations when needed.
+        
+        Args:
+            raw_obs: List of raw BrowserGym observations
+            
+        Returns:
+            Dictionary with keys mapping to lists of values from original prompt dictionaries
+        """
+        if not self.prompt_builder:
+            prompts = [{'prompt': f"Goal: {obs.get('goal', 'Complete the task')}", 'images': {}, 'messages': []} 
+                       for obs in raw_obs]
+        else:
+            prompts = []
+            for obs in raw_obs:
+                try:
+                    prompt_data = self.prompt_builder.build_executor_prompt(obs)
+                    prompts.append(prompt_data)
+                except Exception as e:
+                    logger.warning(f"Failed to build executor prompt: {e}")
+                    fallback = {'prompt': f"Goal: {obs.get('goal', 'Complete the task')}", 'images': {}, 'messages': []}
+                    prompts.append(fallback)
+        return prompts
+    
+    def build_reward_model_prompts(self, raw_obs: List[Dict[str, Any]]) -> Dict[str, List[Any]]:
+        """Build reward model prompts from raw observations when needed.
+        
+        Args:
+            raw_obs: List of raw BrowserGym observations
+            
+        Returns:
+            Dictionary with keys mapping to lists of values from original prompt dictionaries
+        """
+        if not self.prompt_builder:
+            prompts = [{'prompt': f"Goal: {obs.get('goal', 'Complete the task')}", 'images': {}, 'messages': []} 
+                       for obs in raw_obs]
+        else:
+            prompts = []
+            for obs in raw_obs:
+                try:
+                    prompt_data = self.prompt_builder.build_reward_model_prompt(obs)
+                    prompts.append(prompt_data)
+                except Exception as e:
+                    logger.warning(f"Failed to build reward model prompt: {e}")
+                    fallback = {'prompt': f"Goal: {obs.get('goal', 'Complete the task')}", 'images': {}, 'messages': []}
+                    prompts.append(fallback)
+        return prompts
+    
+    def build_prompt_obs(self, raw_obs: List[Dict[str, Any]], infos: List[Dict], prompt_type: str = "executor", init: bool = False) -> List[str]:
+        """Build prompt observations using SvaV3's prompt building functionality.
+        
+        Args:
+            raw_obs: List of raw BrowserGym observations
+            infos: List of info dictionaries  
+            prompt_type: "executor" or "reward_model"
+            init: Whether this is the initial reset call
+            
+        Returns:
+            List of formatted prompt strings ready for model input
+        """
         postprocess_text_obs = []
         
-        if not init and self.config.env.history_length > 0:
-            memory_contexts, valid_lens = self.memory.fetch(
-                self.config.env.history_length,
-                obs_key="text_obs",
-                action_key="action"
-            )
-        
-        for i in range(len(text_obs)):
-            available_actions = infos[i].get('available_actions', [])
-            formatted_actions = ", ".join(f"'{action}'" for action in available_actions)
-            
-            if init or self.config.env.history_length <= 0:
-                # No history template
-                obs = f"""You are an expert autonomous agent operating in a web-based subtask environment.
-Your task is to: {self.tasks[i]}
-
-Current observation: {text_obs[i]}
-Available actions: [{formatted_actions}]
-
-Now it's your turn to take one action for the current step.
-You should first reason step-by-step about the current situation, then think carefully which action best advances toward the goal. This reasoning process MUST be enclosed within <think> </think> tags. Once you've finished your reasoning, you should choose an action for the current step and present it within <action> </action> tags."""
-            else:
-                # With history template
-                action_history = ""
-                valid_history_length = min(valid_lens[i], len(memory_contexts[i]))
+        for i in range(len(raw_obs)):
+            try:
+                # Use the individual prompt building functions
+                if prompt_type == "executor":
+                    prompt_data = self.prompt_builder.build_executor_prompt(raw_obs[i])
+                elif prompt_type == "reward_model":
+                    prompt_data = self.prompt_builder.build_reward_model_prompt(raw_obs[i])
+                else:
+                    raise ValueError(f"Invalid prompt_type: {prompt_type}. Must be 'executor' or 'reward_model'")
                 
-                for j in range(valid_history_length):
-                    step_obs = memory_contexts[i][j]['text_obs']
-                    step_action = memory_contexts[i][j]['action']
-                    action_history += f"Step {j+1} - Observation: {step_obs}\nAction: {step_action}\n\n"
+                # Extract the text prompt from the structured data
+                # For now, we return just the prompt text, but the full structure
+                # (with images and messages) is available if needed
+                prompt_text = prompt_data.get('prompt', '')
                 
-                obs = f"""You are an expert autonomous agent operating in a web-based subtask environment.
-Your task is to: {self.tasks[i]}
-
-Prior to this step, you have already taken {valid_history_length} step(s). Below are the most recent {valid_history_length} observations and the corresponding actions you took:
-
-{action_history.strip()}
-
-You are now at step {valid_history_length + 1} and your current observation is: {text_obs[i]}
-Available actions: [{formatted_actions}]
-
-Now it's your turn to take one action for the current step.
-You should first reason step-by-step about the current situation, then think carefully which action best advances toward the goal. This reasoning process MUST be enclosed within <think> </think> tags. Once you've finished your reasoning, you should choose an action for the current step and present it within <action> </action> tags."""
-            
-            postprocess_text_obs.append(obs)
+                # Add any additional context from infos if needed
+                if 'available_actions' in infos[i]:
+                    actions = infos[i]['available_actions']
+                    formatted_actions = ", ".join(f"'{action}'" for action in actions)
+                    prompt_text += f"\n\nAvailable actions: [{formatted_actions}]"
+                
+                postprocess_text_obs.append(prompt_text)
+                
+            except Exception as e:
+                logger.warning(f"Failed to build {prompt_type} prompt for obs {i}: {e}")
+                # Fallback to simple prompt
+                goal = raw_obs[i].get('goal', 'Complete the task') if isinstance(raw_obs[i], dict) else 'Complete the task'
+                fallback_prompt = f"Goal: {goal}"
+                if 'available_actions' in infos[i]:
+                    actions = infos[i]['available_actions']
+                    formatted_actions = ", ".join(f"'{action}'" for action in actions)
+                    fallback_prompt += f"\nAvailable actions: [{formatted_actions}]"
+                postprocess_text_obs.append(fallback_prompt)
         
         return postprocess_text_obs
-
+    
 
 def make_envs(config):
     """
@@ -696,7 +784,6 @@ def make_envs(config):
             'headless': config.env.get('headless', True),
             'viewport_width': config.env.get('viewport_width', 1280),
             'viewport_height': config.env.get('viewport_height', 720),
-            'action_subsets': config.env.get('action_subsets', ['coord', 'click', 'type', 'scroll', 'key']),
             'allow_multiple_actions': config.env.get('allow_multiple_actions', False),
             'static_port': config.env.get('static_port', 3000)
         }
