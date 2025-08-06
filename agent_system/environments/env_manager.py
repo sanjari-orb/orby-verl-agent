@@ -668,3 +668,68 @@ def make_envs(config):
     else:
         print("Environment not supported")
         exit(1)
+
+
+def make_training_envs(config):
+    """
+    Create only training environments for subtask environment
+    """
+    if "subtask" not in config.env.env_name.lower():
+        raise ValueError("make_training_envs currently only supports subtask environments")
+    
+    # check if config.env.rollout.n is an integer
+    if not isinstance(config.env.rollout.n, int):
+        raise ValueError("config.env.rollout.n should be an integer")
+    group_n = config.env.rollout.n if config.env.rollout.n > 0 else 1
+    
+    from agent_system.environments.env_package.subtask import build_subtask_envs, subtask_projection
+    
+    env_kwargs = {
+        'headless': config.env.env_kwargs.get('headless', True),
+        'viewport_width': config.env.env_kwargs.get('viewport_width', 1280),
+        'viewport_height': config.env.env_kwargs.get('viewport_height', 720),
+        'allow_multiple_actions': config.env.env_kwargs.get('allow_multiple_actions', True),
+        'static_port': config.env.env_kwargs.get('static_port', 3000)
+    }
+    
+    _envs = build_subtask_envs(
+        seed=config.env.seed,
+        env_num=config.data.train_batch_size,
+        group_n=group_n,
+        is_train=True,
+        env_kwargs=env_kwargs
+    )
+    
+    projection_f = partial(subtask_projection)
+    envs = SubtaskEnvironmentManager(_envs, projection_f, config)
+    return envs
+
+
+def make_val_envs(config):
+    """
+    Create only validation environments for subtask environment
+    """
+    if "subtask" not in config.env.env_name.lower():
+        raise ValueError("make_val_envs currently only supports subtask environments")
+    
+    from agent_system.environments.env_package.subtask import build_subtask_envs, subtask_projection
+    
+    env_kwargs = {
+        'headless': config.env.env_kwargs.get('headless', True),
+        'viewport_width': config.env.env_kwargs.get('viewport_width', 1280),
+        'viewport_height': config.env.env_kwargs.get('viewport_height', 720),
+        'allow_multiple_actions': config.env.env_kwargs.get('allow_multiple_actions', True),
+        'static_port': config.env.env_kwargs.get('static_port', 3000)
+    }
+    
+    _val_envs = build_subtask_envs(
+        seed=config.env.seed + 1000,
+        env_num=config.data.val_batch_size,
+        group_n=1,
+        is_train=False,
+        env_kwargs=env_kwargs
+    )
+    
+    projection_f = partial(subtask_projection)
+    val_envs = SubtaskEnvironmentManager(_val_envs, projection_f, config)
+    return val_envs

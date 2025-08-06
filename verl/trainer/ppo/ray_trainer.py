@@ -435,7 +435,8 @@ class RayPPOTrainer:
 
         # Store config for environment recreation
         self._env_config = config
-
+        self._rng = np.random.default_rng(config.env.seed)
+        
         # if ref_in_actor is True, the reference policy will be actor without lora applied
         self.ref_in_actor = config.actor_rollout_ref.model.get('lora_rank', 0) > 0
 
@@ -658,10 +659,63 @@ class RayPPOTrainer:
         # Recreate environments
         try:
             from agent_system.environments import make_envs
+            self._env_config.env.seed = self._rng.integers(1000)
             self.envs, self.val_envs = make_envs(self._env_config)
             print("Successfully recreated environments after multiturn rollout")
         except Exception as e:
             print(f"Error recreating environments: {e}")
+            # Keep original environments if recreation fails
+            pass
+    
+    def _close_and_recreate_training_environments(self):
+        """Close current training environments and create new ones."""
+        # Close existing training environments
+        if self.envs is not None:
+            try:
+                self.envs.close()
+            except Exception as e:
+                print(f"Warning: Error closing training environments: {e}")
+        
+        # Recreate environments
+        try:
+            # Use separate function for subtask environments, fallback to make_envs for others
+            if "subtask" in self._env_config.env.env_name.lower():
+                from agent_system.environments.env_manager import make_training_envs
+                self._env_config.env.seed = self._rng.integers(1000)
+                self.envs = make_training_envs(self._env_config)
+            else:
+                from agent_system.environments import make_envs
+                self._env_config.env.seed = self._rng.integers(1000)
+                self.envs, _ = make_envs(self._env_config)
+            print("Successfully recreated training environments after multiturn rollout")
+        except Exception as e:
+            print(f"Error recreating training environments: {e}")
+            # Keep original environments if recreation fails
+            pass
+    
+    def _close_and_recreate_validation_environments(self):
+        """Close current validation environments and create new ones."""
+        # Close existing validation environments
+        if self.val_envs is not None:
+            try:
+                self.val_envs.close()
+            except Exception as e:
+                print(f"Warning: Error closing validation environments: {e}")
+        
+        # Recreate environments
+        try:
+            # Use separate function for subtask environments, fallback to make_envs for others
+            if "subtask" in self._env_config.env.env_name.lower():
+                from agent_system.environments.env_manager import make_val_envs
+                self._env_config.env.seed = self._rng.integers(1000)
+                self.val_envs = make_val_envs(self._env_config)
+            else:
+                from agent_system.environments import make_envs
+                self._env_config.env.seed = self._rng.integers(1000)
+                _, self.val_envs = make_envs(self._env_config)
+            print("Successfully recreated validation environments after multiturn rollout")
+        except Exception as e:
+            print(f"Error recreating validation environments: {e}")
             # Keep original environments if recreation fails
             pass
 
@@ -696,8 +750,6 @@ class RayPPOTrainer:
 
         if generations_to_log == 0:
             return
-
-        import numpy as np
 
         # Create tuples of (input, output, score) and sort by input text
         samples = list(zip(inputs, outputs, scores))
@@ -777,8 +829,8 @@ class RayPPOTrainer:
                 is_train=False,
             )
 
-            # Close and recreate environments after validation multiturn rollout
-            self._close_and_recreate_environments()
+            # Close and recreate validation environments after validation multiturn rollout
+            self._close_and_recreate_validation_environments()
 
             print('validation generation end')
             del test_batch
@@ -1086,14 +1138,14 @@ class RayPPOTrainer:
 
                         ################ agent-environment loop ###############
                         gen_batch_output = self.traj_collector.multi_turn_loop(
-                                                                gen_batch=gen_batch,
-                                                                actor_rollout_wg=self.actor_rollout_wg,
-                                                                envs=self.envs,
-                                                                is_train=True,
-                                                                )
+                            gen_batch=gen_batch,
+                            actor_rollout_wg=self.actor_rollout_wg,
+                            envs=self.envs,
+                            is_train=True,
+                        )
                         
-                        # Close and recreate environments after training multiturn rollout
-                        self._close_and_recreate_environments()
+                        # Close and recreate training environments after training multiturn rollout
+                        self._close_and_recreate_training_environments()
                         
                     if self.config.algorithm.adv_estimator == AdvantageEstimator.REMAX:
                         with _timer("gen_max", timing_raw):

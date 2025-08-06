@@ -508,7 +508,7 @@ class SubtaskMultiProcessEnv(gym.Env):
 
         # Define available subtask environments
         self.available_envs = [
-            f"browsergym/subtaskbench.online.{i}" for i in range(239)
+            f"browsergym/subtaskbench.online.{i}" for i in range(239) if i != 189
         ]
 
         if not self.is_train:

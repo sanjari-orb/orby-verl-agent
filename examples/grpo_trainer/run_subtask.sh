@@ -65,10 +65,10 @@ python3 -m verl.trainer.main_ppo \
     trainer.critic_warmup=0 \
     trainer.logger='["console","wandb"]' \
     trainer.project_name='verl_agent_subtask' \
-    trainer.experiment_name='grpo_qwen2.5_3b_subtask' \
+    trainer.experiment_name='grpo_subtask' \
     trainer.n_gpus_per_node=8 \
     trainer.nnodes=1 \
-    trainer.save_freq=-1 \
+    trainer.save_freq=10 \
     trainer.test_freq=10 \
-    trainer.total_epochs=200 \
+    trainer.total_epochs=5 \
     trainer.val_before_train=True $@
