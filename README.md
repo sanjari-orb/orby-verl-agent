@@ -245,24 +245,33 @@ appworld download data
 ---
 ### 6. Subtask
 
-Create an interactive instance with the default docker image. Before starting, you might need to install conda following https://docs.conda.io/projects/conda/en/stable/user-guide/install/rpm-debian.html
+Create an interactive instance with the default docker image. Before starting, you might need to install conda following https://docs.conda.io/projects/conda/en/stable/user-guide/install/rpm-debian.html (use the instruction for Debian-based Linux).
 
 ```bash
+git clone --recursive git@github.com:orby-ai-engineering/digital-agent.git
+git clone git@github.com:ligang-orby/verl-agent.git
+
+# Create conda env
 conda create -n verl-agent-subtask python=3.12 -y
-```
+conda activate verl-agent-subtask
 
-Install digital-agent repo following its README. Remeber to setup browsergym inside digital-agent
-```bash
-
-# Setup BrowserGym environments
+# Install digital-agent
+apt install -y protobuf-compiler
+cd digital-agent/
+pip install -r requirements.txt
 . scripts/setup_browsergym.sh
-```
+cd -
 
-**Install verl-agent:**
-```bash
+# Install verl-agent
+cd verl-agent/
 pip install -e .
 pip install -U vllm==0.8.5
 pip install -U transformers==4.51.1
+pip install flash_attn==2.7.4.post1
+# Somehow we need to install this version of protobuf
+pip install protobuf==3.20.*
+# Switch to the subtask branch
+git switch subtask
 ```
 
 **Run agent with the subtask env (example):**
