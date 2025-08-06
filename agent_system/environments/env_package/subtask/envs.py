@@ -475,6 +475,10 @@ class SubtaskMultiProcessEnv(gym.Env):
         if not ray.is_initialized():
             ray.init()
 
+        if not is_train:
+            # Only use group 1 for eval
+            group_n = 1
+
         self.group_n = group_n
         self.env_num = env_num
         self.num_processes = env_num * group_n
@@ -512,8 +516,8 @@ class SubtaskMultiProcessEnv(gym.Env):
         ]
 
         if not self.is_train:
-            # Use a subset for evaluation
-            self.env_indices = list(range(min(len(self.available_envs), 16)))
+            # Use all for eval, each time a batch will be sampled
+            self.env_indices = list(range(len(self.available_envs)))
         else:
             # Use all available environments for training
             self.env_indices = list(range(len(self.available_envs)))

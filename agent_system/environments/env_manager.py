@@ -635,7 +635,7 @@ def make_envs(config):
         val_envs = AppWorldEnvironmentManager(_val_envs, projection_f, config)
         return envs, val_envs
     elif "subtask" in config.env.env_name.lower():
-        from agent_system.environments.env_package.subtask import build_subtask_envs, subtask_projection
+        from agent_system.environments.env_package.subtask import build_subtask_envs
         
         env_kwargs = {
             'headless': config.env.env_kwargs.get('headless', True),
@@ -661,9 +661,8 @@ def make_envs(config):
             env_kwargs=env_kwargs
         )
         
-        projection_f = partial(subtask_projection)
-        envs = SubtaskEnvironmentManager(_envs, projection_f, config)
-        val_envs = SubtaskEnvironmentManager(_val_envs, projection_f, config)
+        envs = SubtaskEnvironmentManager(_envs, None, config)
+        val_envs = SubtaskEnvironmentManager(_val_envs, None, config)
         return envs, val_envs
     else:
         print("Environment not supported")
@@ -682,7 +681,7 @@ def make_training_envs(config):
         raise ValueError("config.env.rollout.n should be an integer")
     group_n = config.env.rollout.n if config.env.rollout.n > 0 else 1
     
-    from agent_system.environments.env_package.subtask import build_subtask_envs, subtask_projection
+    from agent_system.environments.env_package.subtask import build_subtask_envs
     
     env_kwargs = {
         'headless': config.env.env_kwargs.get('headless', True),
@@ -700,8 +699,7 @@ def make_training_envs(config):
         env_kwargs=env_kwargs
     )
     
-    projection_f = partial(subtask_projection)
-    envs = SubtaskEnvironmentManager(_envs, projection_f, config)
+    envs = SubtaskEnvironmentManager(_envs, None, config)
     return envs
 
 
@@ -712,7 +710,7 @@ def make_val_envs(config):
     if "subtask" not in config.env.env_name.lower():
         raise ValueError("make_val_envs currently only supports subtask environments")
     
-    from agent_system.environments.env_package.subtask import build_subtask_envs, subtask_projection
+    from agent_system.environments.env_package.subtask import build_subtask_envs
     
     env_kwargs = {
         'headless': config.env.env_kwargs.get('headless', True),
@@ -730,6 +728,5 @@ def make_val_envs(config):
         env_kwargs=env_kwargs
     )
     
-    projection_f = partial(subtask_projection)
-    val_envs = SubtaskEnvironmentManager(_val_envs, projection_f, config)
+    val_envs = SubtaskEnvironmentManager(_val_envs, None, config)
     return val_envs
