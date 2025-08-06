@@ -14,6 +14,5 @@
 # limitations under the License.
 
 from .envs import build_subtask_envs
-from .projection import subtask_projection
 
-__all__ = ['build_subtask_envs', 'subtask_projection']
+__all__ = ['build_subtask_envs']
