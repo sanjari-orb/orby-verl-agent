@@ -40,7 +40,7 @@ Unlike prior approaches that simply concatenate full interaction histories, `ver
 | **Model Support**        | ✅ Qwen3<br>✅ Qwen2.5<br>✅ Qwen2.5-VL<br>✅ LLaMA3.1<br>and more |
 | **Modality**             | ✅ Text-only<br>✅ Text + Image (multi-modal) |
 | **Lightweight Training** | ✅ Supports LoRA training |
-| **Environments**         | ✅ ALFWorld<br>✅ Sokoban<br>✅ Gym Cards<br>✅ WebShop<br>🧪 AppWorld (experimental) |
+| **Environments**         | ✅ ALFWorld<br>✅ Sokoban<br>✅ Gym Cards<br>✅ WebShop<br>✅ Subtask<br>🧪 AppWorld (experimental) |
 | **RL Algorithms**        | ✅ GiGPO<br>✅ GRPO<br>✅ PPO<br>✅ DAPO<br>✅ RLOO<br>✅ REINFORCE++<br>✅ Dynamic sampling & clip-higher supported <br> and more |
 | **Prompt-based Agent**   | ✅ GPT-4o prompt-based agent  |
 
@@ -62,6 +62,7 @@ Unlike prior approaches that simply concatenate full interaction histories, `ver
     - [3. Sokoban](#3-sokoban)  
     - [4. Gym Cards](#4-gym-cards)  
     - [5. AppWorld (Experimental)](#5-appworld-experimental)  
+    - [6. Subtask](#6-subtask)  
 - [Run Examples](#run-examples)  
   - [RL Training](#rl-training)  
     - [1. GiGPO](#1-gigpo)  
@@ -115,7 +116,7 @@ Unlike prior approaches that simply concatenate full interaction histories, `ver
 
 - **Rich Suite of Environments**
   
-  `verl-agent` offers a diverse set of interactive environments including embodied AI environments like [ALFWorld](https://github.com/alfworld/alfworld), visual games such as [Sokoban](https://github.com/mpSchrader/gym-sokoban) and [Gym Cards](https://github.com/RL4VLM/RL4VLM/blob/main/gym-cards/README.md), and digital interface control tasks like [WebShop](https://github.com/princeton-nlp/WebShop) and [AppWorld](https://github.com/stonybrooknlp/appworld/) (experimental). 
+  `verl-agent` offers a diverse set of interactive environments including embodied AI environments like [ALFWorld](https://github.com/alfworld/alfworld), visual games such as [Sokoban](https://github.com/mpSchrader/gym-sokoban) and [Gym Cards](https://github.com/RL4VLM/RL4VLM/blob/main/gym-cards/README.md), and digital interface control tasks like [WebShop](https://github.com/princeton-nlp/WebShop), [Subtask](https://github.com/orby-ai-engineering/subtask_benchmark), and [AppWorld](https://github.com/stonybrooknlp/appworld/) (experimental). 
 
 - **Diverse RL Algorithms**
 
@@ -240,6 +241,58 @@ pip install git+https://github.com/StonyBrookNLP/appworld.git
 appworld install
 appworld download data
 ```
+
+---
+### 6. Subtask
+The subtask environment requires digital-agent components for BrowserGym integration and supports both online (web replay) and static web app subtasks.
+
+**Check Current Environment:**
+```bash
+# Check if current packages match requirements
+python -c "
+import pkg_resources
+import sys
+
+# Read requirements from digital-agent
+try:
+    with open('../digital-agent/requirements.txt', 'r') as f:
+        requirements = [line.strip() for line in f if line.strip() and not line.startswith('#') and not line.startswith('-e') and not line.startswith('git+')]
+    
+    print('Checking installed packages against requirements...')
+    for req in requirements:
+        try:
+            pkg_resources.require(req)
+            print(f'✓ {req}')
+        except (pkg_resources.DistributionNotFound, pkg_resources.VersionConflict) as e:
+            print(f'✗ {req} - {e}')
+except FileNotFoundError:
+    print('digital-agent/requirements.txt not found. Please ensure digital-agent is available.')
+except Exception as e:
+    print(f'Error checking requirements: {e}')
+"
+```
+
+**Install Dependencies:**
+```bash
+# Install digital-agent dependencies
+cd ../digital-agent/
+pip install -r requirements.txt
+
+# Setup BrowserGym environments
+. scripts/setup_browsergym.sh
+
+# Return to verl-agent and ensure compatibility
+cd ../verl-agent/
+pip install -e .
+pip install vllm==0.8.5
+```
+
+**Key Requirements for Subtask:**
+- `browsergym~=0.13.3`
+- `playwright==1.48.0`
+- `transformers==4.46.2`
+- `torch==2.3.1` (CPU version for digital-agent, GPU version for verl-agent)
+- Node.js v22.17.0 for subtask evaluation
 
 
 <!-- > ⚠️ **Important:**  
