@@ -69,13 +69,7 @@ class TrajectoryCollector:
         obs_text = obs_texts[item] if obs_texts is not None else None
         obs_image = obs_images[item] if obs_images is not None else None
         obs_anchor = obs_anchors[item] if obs_anchors is not None else None
-        
-        # Handle both single image and list of images
-        if obs_image is not None:
-            if not isinstance(obs_image, list):
-                obs_image = [obs_image]  # Convert single image to list
-        
-        is_multi_modal = obs_image is not None and len(obs_image) > 0
+        is_multi_modal = obs_image is not None
 
         _obs_anchor = torch_to_numpy(obs_anchor, is_object=True) if isinstance(obs_anchor, torch.Tensor) else obs_anchor
 
@@ -109,13 +103,12 @@ class TrajectoryCollector:
         
         # Process multimodal data
         if is_multi_modal:
-            # Process multiple images
-            processed_images = [process_image(img) for img in obs_image]
-            row_dict['multi_modal_data'] = {'image': processed_images}
+            # Replace image placeholder with vision tokens
+            raw_prompt = prompt_with_chat_template.replace('<image>', '<|vision_start|><|image_pad|><|vision_end|>')
+            row_dict['multi_modal_data'] = {'image': [process_image(obs_image)]}
             image_inputs = self.processor.image_processor(row_dict['multi_modal_data']['image'], return_tensors='pt')
             image_grid_thw = image_inputs['image_grid_thw']
             row_dict['multi_modal_inputs'] = {key: val for key, val in image_inputs.items()}
-            
             if image_grid_thw is not None:
                 merge_length = self.processor.image_processor.merge_size**2
                 index = 0
