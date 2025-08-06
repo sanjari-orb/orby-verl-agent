@@ -28,6 +28,49 @@ from agent_system.environments import EnvironmentManagerBase
 from typing import List, Dict
 from qwen_vl_utils import process_vision_info
 
+# Import action parsing utilities for BrowserGym action conversion
+import sys
+sys.path.append('/repo/digital-agent')
+from orby.digitalagent.utils.action_parsing_utils import (
+    extract_content_by_tags,
+    extract_action,
+)
+from orby.digitalagent.actions.browsergym_actions import (
+    BrowserGymActions,
+    click,
+    complete,
+    drag_and_release,
+    hover,
+    key_press,
+    scroll,
+    type,
+    wait,
+)
+
+# Define response parsing tags (from sva_v3.py)
+SVA_THINKING_TAG = "thinking"
+SVA_ACTION_TAG = "action"
+SVA_SHOULD_END_TAG = "should_end"
+SVA_GOAL_ACHIEVED_TAG = "goal_achieved"
+SVA_ANSWER_TAG = "answer"
+SVA_REASONING_TAG = "reasoning"
+
+from dataclasses import dataclass
+
+@dataclass
+class RewardModelResponse:
+    """The response from the reward model"""
+    should_end: bool
+    goal_achieved: bool
+    answer: str
+    reasoning: str
+
+@dataclass
+class ExecutorResponse:
+    """The response from the executor model"""
+    action: str
+    thinking: str
+
 
 class TrajectoryCollectorWithModel:
     def __init__(self, config, tokenizer: PreTrainedTokenizer, processor=None):
@@ -62,7 +105,6 @@ class TrajectoryCollectorWithModel:
             dict: Contains processed input data such as input_ids, attention_mask, etc.
         """
 
-        #raw_prompt = gen_batch.non_tensor_batch['raw_prompt'][item]
         data_source = gen_batch.non_tensor_batch['data_source'][item]
 
         messages = obs[item]
@@ -269,7 +311,6 @@ class TrajectoryCollectorWithModel:
         obs, infos = envs.reset()
         # Initialize trajectory collection
         lenght_obs = len(obs)
-        #print(gen_batch, lenght_obs)
 
         if len(gen_batch.batch) != lenght_obs and self.config.env.rollout.n > 0:
             gen_batch = gen_batch.repeat(repeat_times=self.config.env.rollout.n, interleave=True)
@@ -298,73 +339,124 @@ class TrajectoryCollectorWithModel:
         for _step in range(self.config.env.max_steps):
             active_masks = np.logical_not(is_done)
 
-            batch = self.preprocess_batch(gen_batch=gen_batch, obs=obs)
-            batch_keys_to_pop = ["input_ids", "attention_mask", "position_ids"]
-
-            # raw_prompt_ids is very important to be used by vllm rollout, do not remove.
-            non_tensor_batch_keys_to_pop = ["raw_prompt_ids"]
-            if "multi_modal_data" in batch.non_tensor_batch:
-                non_tensor_batch_keys_to_pop.append("multi_modal_data")
-            if "raw_prompt" in batch.non_tensor_batch:
-                non_tensor_batch_keys_to_pop.append("raw_prompt")
-            if "tools_kwargs" in batch.non_tensor_batch:
-                non_tensor_batch_keys_to_pop.append("tools_kwargs")
-
-            batch_input = batch.pop(
-                batch_keys=batch_keys_to_pop,
-                non_tensor_batch_keys=non_tensor_batch_keys_to_pop,
-            )
-
-            print('rollout_loop_with_model.py!!!!!!!!', (batch_input.batch['input_ids'] == 151655).sum())
-            for k, v in batch_input.batch.items():
-                print('rollout_loop_with_model.py', k, v.shape)
-            for k, v in batch_input.non_tensor_batch.items():
-                print('rollout_loop_with_model.py', k, v)
-
-            batch_input.meta_info = gen_batch.meta_info
-            print('rollout_loop_with_model.py', batch_input.meta_info)
-            # Use the actual model to generate sequences instead of fake data
-            batch_output = actor_rollout_wg.generate_sequences(batch_input)
-
-            batch.non_tensor_batch['uid'] = uid_batch
-            batch.non_tensor_batch['traj_uid'] = traj_uid
-
-            batch = batch.union(batch_output)
+            # Step 1: Generate reward model responses for all environments
+            rm_prompts = envs.envs.build_reward_model_prompts(obs)
+            rm_batch = self.preprocess_batch(gen_batch=gen_batch, obs=rm_prompts)
+            rm_batch_input = self._prepare_batch_for_generation(rm_batch, gen_batch)
+            rm_batch_output = actor_rollout_wg.generate_sequences(rm_batch_input)
+            rm_responses = self.tokenizer.batch_decode(rm_batch_output.batch['responses'], skip_special_tokens=True)
             
-            text_actions = self.tokenizer.batch_decode(batch.batch['responses'], skip_special_tokens=True)
+            # Step 2: Generate executor responses for all environments
+            executor_prompts = envs.envs.build_executor_prompts(obs)
+            executor_batch = self.preprocess_batch(gen_batch=gen_batch, obs=executor_prompts)
+            executor_batch_input = self._prepare_batch_for_generation(executor_batch, gen_batch)
+            executor_batch_output = actor_rollout_wg.generate_sequences(executor_batch_input)
+            executor_responses = self.tokenizer.batch_decode(executor_batch_output.batch['responses'], skip_special_tokens=True)
             
-            next_obs, rewards, dones, infos = envs.step(text_actions)
+            # Step 3: Parse responses and prepare actions
+            should_end_batch = []
+            actions = []
+            executor_thinking_list = []
+            executor_action_list = []
+            executor_indices = []
+            
+            for i, rm_response in enumerate(rm_responses):
+                # Parse reward model response
+                parsed_rm_response = self._parse_reward_model_response(rm_response)
+                should_end_batch.append(parsed_rm_response.should_end)
+                
+                if parsed_rm_response.should_end:
+                    # Use reward model response to create final action
+                    final_action = self._create_action_from_reward_model_response(parsed_rm_response)
+                    actions.append(final_action)
+                else:
+                    try:
+                        # Parse executor response to extract thinking and action
+                        parsed_executor_response = self._parse_model_response(executor_responses[i])                    
+                        # Convert parsed action to BrowserGym format
+                        executor_action = self._convert_response_to_browsergym_action(parsed_executor_response.action)
+                    except:
+                        executor_action = None
+                    actions.append(executor_action)
+                    
+                    # Store executor data for history update (only for executor responses)
+                    executor_thinking_list.append(parsed_executor_response.thinking)
+                    executor_action_list.append(parsed_executor_response.action)  # Use original action string, not converted
+                    executor_indices.append(i)
+            
+            # Update prompt builders history only for executor responses
+            # Create full-sized lists with empty strings for non-executor responses
+            full_thinking_list = [None] * len(actions)
+            full_action_list = [None] * len(actions)
 
+            # Fill in executor responses at their correct positions
+            for idx, (thinking, action) in zip(executor_indices, zip(executor_thinking_list, executor_action_list)):
+                full_thinking_list[idx] = thinking
+                full_action_list[idx] = action
+                
+            # Only call update if we have any executor responses
+            envs.envs.update_prompt_builders_history(full_thinking_list, full_action_list)
             
+            next_obs, rewards, dones, infos = envs.step(actions)
+
             if len(rewards.shape) == 2:
                 rewards = rewards.squeeze(1)
             if len(dones.shape) == 2:
                 # dones is numpy, delete a dimension
                 dones = dones.squeeze(1)
 
-            if 'is_action_valid' in infos[0]:
-                batch.non_tensor_batch['is_action_valid'] = np.array([info['is_action_valid'] for info in infos], dtype=bool)
-            else:
-                batch.non_tensor_batch['is_action_valid'] = np.ones(batch_size, dtype=bool)
+            # Determine action validity (will be set per batch below)
+            action_validity = np.array([a is None for a in actions])
 
             # Create reward tensor, only assign rewards for active environments
             episode_rewards += torch_to_numpy(rewards) * torch_to_numpy(active_masks)
-            episode_lengths[active_masks] += 1
+            print(_step, rewards, dones, episode_rewards)
 
             assert len(rewards) == batch_size, f"env should return rewards for all environments, got {len(rewards)} rewards for {batch_size} environments"
-            batch.non_tensor_batch['rewards'] = torch_to_numpy(rewards, is_object=True)
-            batch.non_tensor_batch['active_masks'] = torch_to_numpy(active_masks, is_object=True)
             
-            # Update episode lengths for active environments
-            batch_list: list[dict] = to_list_of_dict(batch)
+            # Step 4: Add both reward model and executor batches to trajectory
+            # Prepare reward model batch for trajectory
+            rm_batch.non_tensor_batch['uid'] = uid_batch
+            rm_batch.non_tensor_batch['traj_uid'] = traj_uid
+            rm_batch.non_tensor_batch['rewards'] = torch_to_numpy(rewards, is_object=True)
+            rm_batch.non_tensor_batch['active_masks'] = torch_to_numpy(active_masks, is_object=True)
+            rm_batch.non_tensor_batch['is_action_valid'] = np.ones(batch_size, dtype=bool)  # Reward model always valid
+            rm_batch.non_tensor_batch['step_type'] = ['reward_model'] * batch_size
+            rm_batch = rm_batch.union(rm_batch_output)
 
+            # Prepare executor batch for trajectory  
+            executor_batch.non_tensor_batch['uid'] = uid_batch
+            executor_batch.non_tensor_batch['traj_uid'] = traj_uid
+            executor_batch.non_tensor_batch['rewards'] = torch_to_numpy(rewards, is_object=True)
+            executor_batch.non_tensor_batch['active_masks'] = torch_to_numpy(active_masks, is_object=True)
+            executor_batch.non_tensor_batch['is_action_valid'] = action_validity  # Use actual action validity
+            executor_batch.non_tensor_batch['step_type'] = ['executor'] * batch_size
+            executor_batch = executor_batch.union(executor_batch_output)
+            
+            # Convert to list format
+            rm_batch_list: list[dict] = to_list_of_dict(rm_batch)
+            executor_batch_list: list[dict] = to_list_of_dict(executor_batch)
+
+            # Add batches to trajectory and update episode lengths
             for i in range(batch_size):
-                total_batch_list[i].append(batch_list[i])
-                total_infos[i].append(infos[i])
+                # Only add to trajectory and update lengths if environment is still active
+                if active_masks[i]:
+                    # Always add reward model step
+                    total_batch_list[i].append(rm_batch_list[i])
+                    episode_lengths[i] += 1
+                    total_infos[i].append(infos[i])
 
-            # Update done states
+                    if not should_end_batch[i]:
+                        # Only add executor step if reward model didn't say should_end
+                        total_batch_list[i].append(executor_batch_list[i])
+                        episode_lengths[i] += 1
+                        total_infos[i].append(infos[i])
+
+            # Update done states - mark environments as done if reward model said should_end
+            reward_model_dones = np.array(should_end_batch, dtype=bool)
             is_done = np.logical_or(is_done, dones)
-                
+            is_done = np.logical_or(is_done, reward_model_dones)
+
             # Update observations for next step
             obs = next_obs
 
@@ -373,11 +465,11 @@ class TrajectoryCollectorWithModel:
                 break
         
         success: Dict[str, np.ndarray] = envs.success_evaluator(
-                    total_infos=total_infos,
-                    total_batch_list=total_batch_list,
-                    episode_rewards=episode_rewards, 
-                    episode_lengths=episode_lengths,
-                    )
+            total_infos=total_infos,
+            total_batch_list=total_batch_list,
+            episode_rewards=episode_rewards, 
+            episode_lengths=episode_lengths,
+        )
         
         return total_batch_list, episode_rewards, episode_lengths, success, traj_uid
     
@@ -494,6 +586,191 @@ class TrajectoryCollectorWithModel:
             success=total_success,
             traj_uid=total_traj_uid,
         )
-        
+
         return gen_batch_output
+    
+    def _extract_tag_content(self, text: str, tag: str) -> str:
+        """Extract content from XML-style tags.
+        
+        Args:
+            text: The text to search in
+            tag: The tag name to extract content from
+            
+        Returns:
+            str: The content inside the tags, or empty string if not found
+        """
+        import re
+        pattern = f"<{tag}>(.*?)</{tag}>"
+        match = re.search(pattern, text, re.IGNORECASE | re.DOTALL)
+        if match:
+            return match.group(1).strip()
+        return ""
+    
+    def _parse_model_response(self, text_response: str) -> ExecutorResponse:
+        """
+        Parse executor model response to extract thinking and action.
+        Adapted from sva_v3.py _parse_model_response method.
+        
+        Args:
+            text_response (str): The response from the model
+            
+        Returns:
+            ExecutorResponse: The parsed action and thinking
+        """
+        contents = extract_content_by_tags(
+            text_response, [SVA_THINKING_TAG, SVA_ACTION_TAG]
+        )
+        thinking, action = contents[SVA_THINKING_TAG], contents[SVA_ACTION_TAG]
+
+        if thinking is not None:
+            thinking = thinking.strip().replace("\n", " ")
+        else:
+            thinking = ""
+        if action is not None:
+            action = action.strip()
+        if not action:
+            raise ValueError("No action found in the response.")
+
+        return ExecutorResponse(action, thinking)
+    
+    def _parse_reward_model_response(self, reward_model_response: str) -> RewardModelResponse:
+        """
+        Parse reward model response to extract should_end, goal_achieved, answer, and reasoning.
+        Adapted from sva_v3.py _parse_reward_model_response method.
+        
+        Args:
+            reward_model_response (str): The response from the reward model
+            
+        Returns:
+            RewardModelResponse: The parsed response from the reward model
+        """
+        contents = extract_content_by_tags(
+            reward_model_response,
+            [
+                SVA_SHOULD_END_TAG,
+                SVA_GOAL_ACHIEVED_TAG,
+                SVA_ANSWER_TAG,
+                SVA_REASONING_TAG,
+            ],
+        )
+
+        if contents[SVA_SHOULD_END_TAG] is not None:
+            should_end = contents[SVA_SHOULD_END_TAG].strip().lower() == "true"
+        else:
+            should_end = False
+        if contents[SVA_GOAL_ACHIEVED_TAG] is not None:
+            goal_achieved = contents[SVA_GOAL_ACHIEVED_TAG].strip().lower() == "true"
+        else:
+            goal_achieved = False
+        if contents[SVA_ANSWER_TAG] is not None:
+            answer = contents[SVA_ANSWER_TAG].strip()
+        else:
+            answer = ""
+        if contents[SVA_REASONING_TAG] is not None:
+            reasoning = contents[SVA_REASONING_TAG].strip().replace("\n", " ")
+        else:
+            reasoning = ""
+
+        return RewardModelResponse(should_end, goal_achieved, answer, reasoning)
+    
+    def _convert_response_to_browsergym_action(self, action: str) -> str:
+        """
+        Convert the response to a BrowserGym action.
+        Adapted from sva_v3.py _convert_response_to_browsergym_action method.
+        
+        Args:
+            action: The action string from the model response
+            
+        Returns:
+            str: The converted BrowserGym action
+        """
+        if extract_action(action) not in BrowserGymActions.get_action_space():
+            raise ValueError(f"Invalid action: {action}")
+        return eval(action)
+    
+    def _create_action_from_reward_model_response(self, reward_model_response: RewardModelResponse) -> str:
+        """
+        Create a return action from the parsed reward model response.
+        Adapted from sva_v3.py _create_action_from_reward_model_response method.
+        
+        Args:
+            reward_model_response (RewardModelResponse): The parsed response from the reward model
+            
+        Returns:
+            str: The final action string (typically a complete action)
+        """
+        if reward_model_response.goal_achieved:
+            return complete(answer=reward_model_response.answer)
+        else:
+            return complete(infeasible_reason=reward_model_response.reasoning)
+    
+    def _filter_batch_by_mask(self, batch: DataProto, mask: List[bool]) -> DataProto:
+        """Filter a DataProto batch by a boolean mask.
+        
+        Args:
+            batch: The DataProto batch to filter
+            mask: Boolean mask indicating which items to keep
+            
+        Returns:
+            DataProto: Filtered batch containing only items where mask is True
+        """
+        # Create filtered batch data
+        filtered_batch = {}
+        filtered_non_tensor_batch = {}
+        
+        # Filter tensor batch
+        for key, value in batch.batch.items():
+            if hasattr(value, '__len__') and len(value) == len(mask):
+                filtered_batch[key] = [v for i, v in enumerate(value) if mask[i]]
+            else:
+                filtered_batch[key] = value
+        
+        # Filter non-tensor batch  
+        for key, value in batch.non_tensor_batch.items():
+            if hasattr(value, '__len__') and len(value) == len(mask):
+                filtered_non_tensor_batch[key] = [v for i, v in enumerate(value) if mask[i]]
+            else:
+                filtered_non_tensor_batch[key] = value
+        
+        # Create new DataProto
+        return DataProto.from_single_dict(
+            data={'batch': filtered_batch, 'non_tensor_batch': filtered_non_tensor_batch},
+            meta_info=batch.meta_info
+        )
+
+    def _prepare_batch_for_generation(self, batch: DataProto, gen_batch: DataProto) -> DataProto:
+        """Prepare batch for model generation by removing keys that are not needed.
+        
+        Args:
+            batch: The processed batch from preprocess_batch
+            gen_batch: The original generation batch for metadata
+            
+        Returns:
+            DataProto: Batch ready for model generation with unnecessary keys removed
+        """
+        # Standard keys to remove from tensor batch
+        batch_keys_to_pop = ["input_ids", "attention_mask", "position_ids"]
+        
+        # Standard keys to remove from non_tensor_batch
+        # raw_prompt_ids is very important to be used by vllm rollout, do not remove.
+        non_tensor_batch_keys_to_pop = ["raw_prompt_ids"]
+        
+        # Conditionally add keys that might exist
+        if "multi_modal_data" in batch.non_tensor_batch:
+            non_tensor_batch_keys_to_pop.append("multi_modal_data")
+        if "raw_prompt" in batch.non_tensor_batch:
+            non_tensor_batch_keys_to_pop.append("raw_prompt")
+        if "tools_kwargs" in batch.non_tensor_batch:
+            non_tensor_batch_keys_to_pop.append("tools_kwargs")
+
+        # Pop the keys and prepare batch input
+        batch_input = batch.pop(
+            batch_keys=batch_keys_to_pop,
+            non_tensor_batch_keys=non_tensor_batch_keys_to_pop,
+        )
+        
+        # Set metadata
+        batch_input.meta_info = gen_batch.meta_info
+        
+        return batch_input
 

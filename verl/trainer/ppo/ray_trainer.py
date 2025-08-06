@@ -62,7 +62,8 @@ from verl.utils.tracking import ValidationGenerationsLogger
 from verl.workers.rollout.async_server import AsyncLLMServerManager
 from gigpo import core_gigpo
 
-from agent_system.multi_turn_rollout import TrajectoryCollector, adjust_batch
+from agent_system.multi_turn_rollout import TrajectoryCollector, adjust_batch, TrajectoryCollectorWithModel
+
 
 WorkerType = Type[Worker]
 
@@ -403,7 +404,7 @@ class RayPPOTrainer:
         collate_fn=None,
         train_sampler: Optional[Sampler] = None,
         device_name="cuda",
-        traj_collector: TrajectoryCollector = None,
+        traj_collector: TrajectoryCollector | TrajectoryCollectorWithModel = None,
         envs=None,
         val_envs=None,
     ):
@@ -431,6 +432,9 @@ class RayPPOTrainer:
         self.ray_worker_group_cls = ray_worker_group_cls
         self.device_name = device_name
         self.validation_generations_logger = ValidationGenerationsLogger()
+
+        # Store config for environment recreation
+        self._env_config = config
 
         # if ref_in_actor is True, the reference policy will be actor without lora applied
         self.ref_in_actor = config.actor_rollout_ref.model.get('lora_rank', 0) > 0
@@ -636,6 +640,31 @@ class RayPPOTrainer:
         except Exception as e:
             print(f"Warning: Could not set total_training_steps in config. Structure missing? Error: {e}")
 
+    def _close_and_recreate_environments(self):
+        """Close current environments and create new ones."""
+        # Close existing environments
+        if self.envs is not None:
+            try:
+                self.envs.close()
+            except Exception as e:
+                print(f"Warning: Error closing training environments: {e}")
+        
+        if self.val_envs is not None:
+            try:
+                self.val_envs.close()
+            except Exception as e:
+                print(f"Warning: Error closing validation environments: {e}")
+        
+        # Recreate environments
+        try:
+            from agent_system.environments import make_envs
+            self.envs, self.val_envs = make_envs(self._env_config)
+            print("Successfully recreated environments after multiturn rollout")
+        except Exception as e:
+            print(f"Error recreating environments: {e}")
+            # Keep original environments if recreation fails
+            pass
+
     def _dump_generations(self, inputs, outputs, scores, reward_extra_infos_dict, dump_path):
         """Dump rollout/validation samples as JSONL."""
         os.makedirs(dump_path, exist_ok=True)
@@ -718,6 +747,7 @@ class RayPPOTrainer:
                 non_tensor_batch_keys_to_pop.append("raw_prompt")
             if "tools_kwargs" in test_batch.non_tensor_batch:
                 non_tensor_batch_keys_to_pop.append("tools_kwargs")
+
             test_gen_batch = test_batch.pop(
                 batch_keys=batch_keys_to_pop,
                 non_tensor_batch_keys=non_tensor_batch_keys_to_pop,
@@ -741,11 +771,15 @@ class RayPPOTrainer:
 
             ################ agent-environment loop ###############
             test_output_gen_batch = self.traj_collector.multi_turn_loop(
-                                                    gen_batch=test_gen_batch,
-                                                    actor_rollout_wg=self.actor_rollout_wg,
-                                                    envs=self.val_envs,
-                                                    is_train=False,
-                                                    )
+                gen_batch=test_gen_batch,
+                actor_rollout_wg=self.actor_rollout_wg,
+                envs=self.val_envs,
+                is_train=False,
+            )
+
+            # Close and recreate environments after validation multiturn rollout
+            self._close_and_recreate_environments()
+
             print('validation generation end')
             del test_batch
             test_batch = test_output_gen_batch
@@ -774,6 +808,7 @@ class RayPPOTrainer:
                     # all success_rate should be the same
                     for i in range(1, len(test_batch.non_tensor_batch[k])):
                         assert test_batch.non_tensor_batch[k][0] == test_batch.non_tensor_batch[k][i], f'not all success_rate are the same, 0: {test_batch.non_tensor_batch[k][0]}, {i}: {test_batch.non_tensor_batch[k][i]}'
+
 
         self._maybe_log_val_generations(inputs=sample_inputs, outputs=sample_outputs, scores=sample_scores)
 
@@ -1056,6 +1091,10 @@ class RayPPOTrainer:
                                                                 envs=self.envs,
                                                                 is_train=True,
                                                                 )
+                        
+                        # Close and recreate environments after training multiturn rollout
+                        self._close_and_recreate_environments()
+                        
                     if self.config.algorithm.adv_estimator == AdvantageEstimator.REMAX:
                         with _timer("gen_max", timing_raw):
                             gen_baseline_batch = deepcopy(gen_batch)
@@ -1085,7 +1124,7 @@ class RayPPOTrainer:
                             gamma=self.config.algorithm.gamma
                         )
                         batch.batch['step_rewards'] = step_rewards_tensor
-                    
+
                     batch = adjust_batch(self.config, batch)
 
                     batch.batch["response_mask"] = compute_response_mask(batch)

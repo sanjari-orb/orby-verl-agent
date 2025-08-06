@@ -160,6 +160,8 @@ class SubtaskPromptBuilder:
             thinking: The thinking/reasoning from the agent response
             action: The action from the agent response
         """
+        if not thinking or not action:
+            return
         if self.action_history_length != 0:
             self.response_history.append([thinking, action])
             # Limit response history based on action_history_length
@@ -283,18 +285,6 @@ class SubtaskWorker:
             'height': env_kwargs.get('viewport_height', 720)
         }
         
-        # Initialize the prompt builder that uses SvaV3's functionality
-        self.use_prompt_obs = env_kwargs.get('use_prompt_observations', False)
-        self.prompt_types = env_kwargs.get('prompt_types', ['executor'])  # ['executor', 'reward_model', 'both']
-        try:
-            if self.use_prompt_obs:
-                self.prompt_builder = SubtaskPromptBuilder()
-            else:
-                self.prompt_builder = None
-        except Exception as e:
-            logger.warning(f"Failed to initialize SubtaskPromptBuilder: {e}")
-            self.prompt_builder = None
-            self.use_prompt_obs = False
         
     def _setup_environment(self, env_name: str) -> gym.Env:
         """Setup a subtask environment with proper server handling."""
@@ -363,14 +353,12 @@ class SubtaskWorker:
     def reset(self, env_name: str) -> Tuple[Any, Dict[str, Any]]:
         """Reset the environment with a specific subtask environment."""
         # Clean up previous environment if different
-        if self.current_env_name != env_name:
-            self._cleanup_current_env()
+        self._cleanup_current_env()
             
         # Setup new environment
-        if self.env is None or self.current_env_name != env_name:
-            self.env = self._setup_environment(env_name)
-            self.current_env_name = env_name
-            
+        self.env = self._setup_environment(env_name)
+        self.current_env_name = env_name
+
         # Reset the environment
         obs, info = self.env.reset()
         
@@ -380,19 +368,14 @@ class SubtaskWorker:
         info['available_actions'] = self._get_available_actions()
         info['env_name'] = env_name
         
-        if self.use_prompt_obs:
-            # Convert to prompt observations using SvaV3's prompt building
-            prompt_obs = self._convert_obs_to_prompts(obs)
-            return prompt_obs, info
-        else:
-            # Return raw observation
-            return obs, info
-    
+        # Return raw observation
+        return obs, info
+
     def step(self, action: str) -> Tuple[Any, float, bool, Dict[str, Any]]:
         """Execute a step in the environment."""
         if self.env is None:
             raise RuntimeError("Environment not initialized. Call reset() first.")
-            
+
         try:
             obs, reward, terminated, truncated, info = self.env.step(action)
             done = terminated or truncated
@@ -411,68 +394,13 @@ class SubtaskWorker:
                 info['won'] = False
                 reward = 0.0
             
-            if self.use_prompt_obs:
-                # Convert to prompt observations using SvaV3's prompt building
-                prompt_obs = self._convert_obs_to_prompts(obs)
-                return prompt_obs, reward, done, info
-            else:
-                # Return raw observation
-                return obs, reward, done, info
+            # Return raw observation
+            return obs, reward, done, info
             
         except Exception as e:
             logger.error(f"Error during step: {e}")
             # Return safe defaults on error
-            if self.use_prompt_obs:
-                error_prompt = {
-                    'prompt': "Error occurred during step",
-                    'images': {},
-                    'messages': [{'role': 'user', 'content': "Error occurred during step"}]
-                }
-                if 'both' in self.prompt_types:
-                    return {'executor': error_prompt, 'reward_model': error_prompt}, 0.0, True, {'error': str(e), 'available_actions': []}
-                else:
-                    return {self.prompt_types[0]: error_prompt}, 0.0, True, {'error': str(e), 'available_actions': []}
-            else:
-                return {}, 0.0, True, {'error': str(e), 'available_actions': []}
-    
-    def _convert_obs_to_prompts(self, obs: Dict[str, Any]) -> Dict[str, Any]:
-        """Convert raw BrowserGym observation to prompts using SvaV3's prompt building."""
-        if self.prompt_builder is not None:
-            try:
-                result = {}
-                
-                for prompt_type in self.prompt_types:
-                    if prompt_type == 'both':
-                        # Build both prompts and merge into result
-                        both_prompts = self.prompt_builder.build_both_prompts(obs)
-                        result.update(both_prompts)
-                    elif prompt_type == 'executor':
-                        result['executor'] = self.prompt_builder.build_executor_prompt(obs)
-                    elif prompt_type == 'reward_model':
-                        result['reward_model'] = self.prompt_builder.build_reward_model_prompt(obs)
-                
-                return result
-                
-            except Exception as e:
-                logger.warning(f"Failed to convert obs to prompts using SvaV3: {e}")
-        
-        # Fallback to simple structure
-        goal = obs.get('goal', 'Complete the task') if isinstance(obs, dict) else str(obs)
-        fallback_prompt = {
-            'prompt': f"Goal: {goal}",
-            'images': {},
-            'messages': [{'role': 'user', 'content': f"Goal: {goal}"}]
-        }
-        
-        result = {}
-        for prompt_type in self.prompt_types:
-            if prompt_type == 'both':
-                result['executor'] = {**fallback_prompt, 'prompt_type': 'executor'}
-                result['reward_model'] = {**fallback_prompt, 'prompt_type': 'reward_model'}
-            elif prompt_type in ['executor', 'reward_model']:
-                result[prompt_type] = {**fallback_prompt, 'prompt_type': prompt_type}
-        
-        return result
+            return {}, 0.0, True, {'error': str(e), 'available_actions': []}
     
     def _get_available_actions(self) -> List[str]:
         """Get available actions for the current state."""
@@ -488,17 +416,18 @@ class SubtaskWorker:
         if self.env:
             try:
                 self.env.close()
-            except:
-                pass
+            except Exception as e:
+                logger.warning(f"Error env.close(): {e}")
             self.env = None
             
         if self.server_handler:
             try:
                 self.server_handler.cleanup()
-            except:
-                pass
+            except Exception as e:
+                logger.warning(f"Error server_handler.cleanup(): {e}")
+
             self.server_handler = None
-            
+
         self.current_env_name = None
     
     def close(self):
@@ -525,7 +454,7 @@ class SubtaskMultiProcessEnv(gym.Env):
         # Initialize Ray if not already initialized
         if not ray.is_initialized():
             ray.init()
-            
+
         self.group_n = group_n
         self.env_num = env_num
         self.num_processes = env_num * group_n
@@ -546,6 +475,12 @@ class SubtaskMultiProcessEnv(gym.Env):
         for i in range(self.num_processes):
             worker = SubtaskWorker.remote(seed + i, self._env_kwargs)
             self._workers.append(worker)
+            
+        # Initialize prompt builders - one per environment
+        self.prompt_builders = []
+        for i in range(self.num_processes):
+            prompt_builder = SubtaskPromptBuilder()
+            self.prompt_builders.append(prompt_builder)
             
         # Define available subtask environments
         self.available_envs = [
@@ -586,13 +521,20 @@ class SubtaskMultiProcessEnv(gym.Env):
         for worker, env_name in zip(self._workers, selected_envs):
             future = worker.reset.remote(env_name)
             futures.append(future)
-            
+
         # Collect results
         results = ray.get(futures)
         obs_list, info_list = [], []
         for obs, info in results:
             obs_list.append(obs)
             info_list.append(info)
+        
+        # Reset prompt builders with goals from observations
+        goals = []
+        for obs in obs_list:
+            goal = obs.get('goal', '') if isinstance(obs, dict) else ''
+            goals.append(goal)
+        self.reset_prompt_builders(goals)
             
         return obs_list, info_list
     
@@ -630,8 +572,72 @@ class SubtaskMultiProcessEnv(gym.Env):
             reward_list.append(reward)
             done_list.append(done)
             info_list.append(info)
-            
+
         return obs_list, reward_list, done_list, info_list
+    
+    def build_executor_prompts(self, obs_list: List[Any]) -> List[Dict[str, Any]]:
+        """Build executor prompts for all environments using their individual prompt builders.
+        
+        Args:
+            obs_list: List of observations from all environments
+            
+        Returns:
+            List of prompt dictionaries, one per environment
+        """
+        if len(obs_list) != self.num_processes:
+            raise ValueError(f'Expected {self.num_processes} observations, got {len(obs_list)}')
+            
+        prompts = []
+        for i, obs in enumerate(obs_list):
+            prompt_dict = self.prompt_builders[i].build_executor_prompt(obs)
+            prompts.append(prompt_dict)
+            
+        return prompts
+    
+    def build_reward_model_prompts(self, obs_list: List[Any]) -> List[Dict[str, Any]]:
+        """Build reward model prompts for all environments using their individual prompt builders.
+        
+        Args:
+            obs_list: List of observations from all environments
+            
+        Returns:
+            List of prompt dictionaries, one per environment
+        """
+        if len(obs_list) != self.num_processes:
+            raise ValueError(f'Expected {self.num_processes} observations, got {len(obs_list)}')
+            
+        prompts = []
+        for i, obs in enumerate(obs_list):
+            prompt_dict = self.prompt_builders[i].build_reward_model_prompt(obs)
+            prompts.append(prompt_dict)
+            
+        return prompts
+    
+    def update_prompt_builders_history(self, thinking_list: List[str], action_list: List[str]):
+        """Update the response history for all prompt builders.
+        
+        Args:
+            thinking_list: List of thinking/reasoning responses from the model
+            action_list: List of actions taken by each environment
+        """
+        if len(thinking_list) != self.num_processes or len(action_list) != self.num_processes:
+            raise ValueError(f'Expected {self.num_processes} thinking and action entries')
+            
+        for i, (thinking, action) in enumerate(zip(thinking_list, action_list)):
+            self.prompt_builders[i].update_response_history(thinking, action)
+    
+    def reset_prompt_builders(self, goals: List[str] = None):
+        """Reset all prompt builders for new episodes.
+        
+        Args:
+            goals: Optional list of goals for each environment
+        """
+        if goals is not None and len(goals) != self.num_processes:
+            raise ValueError(f'Expected {self.num_processes} goals, got {len(goals)}')
+            
+        for i, prompt_builder in enumerate(self.prompt_builders):
+            goal = goals[i] if goals is not None else None
+            prompt_builder.reset(goal=goal)
     
     def get_admissible_commands(self) -> List[List[str]]:
         """Get admissible commands for all environments."""

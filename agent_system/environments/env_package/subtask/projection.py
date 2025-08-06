@@ -43,7 +43,7 @@ def subtask_projection(actions: List[str], admissible_actions: List[List[str]] =
         
         try:
             # Extract thinking and action components
-            think_content = _extract_tag_content(action_str, "think")
+            think_content = _extract_tag_content(action_str, "thinking")
             action_content = _extract_tag_content(action_str, "action")
             
             # Validate format requirements
