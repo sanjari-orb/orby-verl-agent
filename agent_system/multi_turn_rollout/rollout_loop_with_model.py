@@ -452,7 +452,7 @@ class TrajectoryCollectorWithModel:
                 dones = dones.squeeze(1)
 
             # Determine action validity (will be set per batch below)
-            action_validity = np.array([a is None for a in actions])
+            action_validity = np.array([a is not None for a in actions])
 
             # Create reward tensor, only assign rewards for active environments
             episode_rewards += torch_to_numpy(rewards) * torch_to_numpy(active_masks)
