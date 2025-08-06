@@ -260,7 +260,7 @@ apt install -y protobuf-compiler
 cd digital-agent/
 pip install -r requirements.txt
 . scripts/setup_browsergym.sh
-npx playwright install
+playwright install
 cd -
 
 # Install verl-agent
