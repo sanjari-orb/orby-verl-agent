@@ -681,11 +681,11 @@ class RayPPOTrainer:
             # Use separate function for subtask environments, fallback to make_envs for others
             if "subtask" in self._env_config.env.env_name.lower():
                 from agent_system.environments.env_manager import make_training_envs
-                self._env_config.env.seed = self._rng.integers(1000)
+                self._env_config.env.seed = int(self._rng.integers(1000))
                 self.envs = make_training_envs(self._env_config)
             else:
                 from agent_system.environments import make_envs
-                self._env_config.env.seed = self._rng.integers(1000)
+                self._env_config.env.seed = int(self._rng.integers(1000))
                 self.envs, _ = make_envs(self._env_config)
             print("Successfully recreated training environments after multiturn rollout")
         except Exception as e:
@@ -707,11 +707,11 @@ class RayPPOTrainer:
             # Use separate function for subtask environments, fallback to make_envs for others
             if "subtask" in self._env_config.env.env_name.lower():
                 from agent_system.environments.env_manager import make_val_envs
-                self._env_config.env.seed = self._rng.integers(1000)
+                self._env_config.env.seed = int(self._rng.integers(1000))
                 self.val_envs = make_val_envs(self._env_config)
             else:
                 from agent_system.environments import make_envs
-                self._env_config.env.seed = self._rng.integers(1000)
+                self._env_config.env.seed = int(self._rng.integers(1000))
                 _, self.val_envs = make_envs(self._env_config)
             print("Successfully recreated validation environments after multiturn rollout")
         except Exception as e:
