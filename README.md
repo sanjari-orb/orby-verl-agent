@@ -244,55 +244,31 @@ appworld download data
 
 ---
 ### 6. Subtask
-The subtask environment requires digital-agent components for BrowserGym integration and supports both online (web replay) and static web app subtasks.
 
-**Check Current Environment:**
+Create an interactive instance with the default docker image. Before starting, you might need to install conda following https://docs.conda.io/projects/conda/en/stable/user-guide/install/rpm-debian.html
+
 ```bash
-# Check if current packages match requirements
-python -c "
-import pkg_resources
-import sys
-
-# Read requirements from digital-agent
-try:
-    with open('../digital-agent/requirements.txt', 'r') as f:
-        requirements = [line.strip() for line in f if line.strip() and not line.startswith('#') and not line.startswith('-e') and not line.startswith('git+')]
-    
-    print('Checking installed packages against requirements...')
-    for req in requirements:
-        try:
-            pkg_resources.require(req)
-            print(f'✓ {req}')
-        except (pkg_resources.DistributionNotFound, pkg_resources.VersionConflict) as e:
-            print(f'✗ {req} - {e}')
-except FileNotFoundError:
-    print('digital-agent/requirements.txt not found. Please ensure digital-agent is available.')
-except Exception as e:
-    print(f'Error checking requirements: {e}')
-"
+conda create -n verl-agent-subtask python=3.12 -y
 ```
 
-**Install Dependencies:**
+Install digital-agent repo following its README. Remeber to setup browsergym inside digital-agent
 ```bash
-# Install digital-agent dependencies
-cd ../digital-agent/
-pip install -r requirements.txt
 
 # Setup BrowserGym environments
 . scripts/setup_browsergym.sh
-
-# Return to verl-agent and ensure compatibility
-cd ../verl-agent/
-pip install -e .
-pip install vllm==0.8.5
 ```
 
-**Key Requirements for Subtask:**
-- `browsergym~=0.13.3`
-- `playwright==1.48.0`
-- `transformers==4.46.2`
-- `torch==2.3.1` (CPU version for digital-agent, GPU version for verl-agent)
-- Node.js v22.17.0 for subtask evaluation
+**Install verl-agent:**
+```bash
+pip install -e .
+pip install -U vllm==0.8.5
+pip install -U transformers==4.51.1
+```
+
+**Run agent with the subtask env (example):**
+```bash
+. examples/grpo_trainer/run_subtask.sh
+```
 
 
 <!-- > ⚠️ **Important:**  
