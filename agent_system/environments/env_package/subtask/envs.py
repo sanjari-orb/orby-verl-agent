@@ -14,6 +14,7 @@
 # limitations under the License.
 
 import ray
+
 try:
     import gymnasium as gym
 except ImportError:
@@ -41,6 +42,7 @@ try:
     import browsergym.workarena
     from orby.digitalagent.prompts.default import sva_v3 as prompts
     from orby.digitalagent.agent.utils import prompt_to_messages
+
     DIGITAL_AGENT_AVAILABLE = True
 except ImportError as e:
     logger.warning(f"Digital agent components not available: {e}")
@@ -58,15 +60,18 @@ def find_unused_port():
 
 class SubtaskPromptBuilder:
     """A prompt builder that creates text observations for subtask environments using copied SvaV3 functionality."""
-    
+
     def __init__(self, action_history_length: int = 2):
         if not DIGITAL_AGENT_AVAILABLE:
-            raise ImportError("Digital agent components required for SubtaskPromptBuilder")
-            
+            raise ImportError(
+                "Digital agent components required for SubtaskPromptBuilder"
+            )
+
         # Initialize action hints from BrowserGymActions
         from orby.digitalagent.actions.browsergym_actions import BrowserGymActions
+
         self.action_hints = BrowserGymActions.print_docstrings()
-        
+
         # Initialize history tracking
         self.goal = None
         self.screenshot_history = []
@@ -75,20 +80,20 @@ class SubtaskPromptBuilder:
         self.action_history_length = (
             action_history_length if action_history_length >= 0 else -1
         )
-    
+
     def _create_history_str(self) -> tuple[dict, str]:
         """
         Create a string representation of the action history (copied from SvaV3).
-        
+
         Returns:
             tuple[dict, str]: The image dictionary and the history string
         """
         history_str = ""
         image_dict = {}
-        
+
         if len(self.response_history) == 0:
             return image_dict, history_str
-        
+
         # Follow SvaV3 logic: len(screenshot_history) - 1 should equal len(response_history)
         # because screenshot_history includes current screenshot
         for i, (screenshot, (thought, action)) in enumerate(
@@ -97,39 +102,39 @@ class SubtaskPromptBuilder:
             # Add the screenshot to the image dictionary for prompt rendering
             image_name = f"screenshot_{i+1}"
             image_dict[image_name] = screenshot
-            
+
             # Add the thought and action to the history string
             history_str += f"Step {i+1}:\n"
             history_str += f"<image:{image_name}>"
             history_str += f"<thought>{thought}</thought>\n"
             history_str += f"<action>{action}</action>\n"
             history_str += "\n"
-        
+
         # Remove the last newline
         history_str = history_str.rstrip()
-        
+
         return image_dict, history_str
-    
+
     def _prepare_prompt_variables(self, obs: Dict[str, Any]) -> Dict[str, Any]:
         """Prepare common variables for prompt rendering.
-        
+
         Args:
             obs: BrowserGym observation dictionary
-            
+
         Returns:
             Tuple of (variables dict, goal, screenshots) for prompt rendering
             screenshots: List of last action_history_length screenshots
         """
         # Extract goal and screenshot from observation
-        goal = obs.get('goal', 'Complete the task')
-        screenshot = obs.get('screenshot', None)
-        
+        goal = obs.get("goal", "Complete the task")
+        screenshot = obs.get("screenshot", None)
+
         if screenshot is None:
             return {}, goal, []
-        
+
         # Update the agent state similar to how SvaV3 does it
         self.goal = goal
-        
+
         # Add screenshot to history (similar to SvaV3 update method)
         self.screenshot_history.append(screenshot)
         # Limit screenshot history based on action_history_length
@@ -138,7 +143,7 @@ class SubtaskPromptBuilder:
             self.screenshot_history = self.screenshot_history[
                 -(self.action_history_length + 1) :
             ]
-        
+
         # Create history and image dict
         image_dict, history_str = self._create_history_str()
 
@@ -150,12 +155,12 @@ class SubtaskPromptBuilder:
             "history": history_str,
         }
         variables.update(image_dict)
-        
+
         return variables
-    
+
     def update_response_history(self, thinking: str, action: str):
         """Update the response history with thinking and action, similar to SvaV3.
-        
+
         Args:
             thinking: The thinking/reasoning from the agent response
             action: The action from the agent response
@@ -169,10 +174,10 @@ class SubtaskPromptBuilder:
                 self.response_history = self.response_history[
                     -self.action_history_length :
                 ]
-    
+
     def reset(self, goal: str = None):
         """Reset the prompt builder state for a new task.
-        
+
         Args:
             goal: Optional goal to set for the new task
         """
@@ -180,43 +185,47 @@ class SubtaskPromptBuilder:
             self.goal = goal
         self.screenshot_history = []
         self.response_history = []
-    
-    def _process_image_entries_in_messages(self, messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+
+    def _process_image_entries_in_messages(
+        self, messages: List[Dict[str, Any]]
+    ) -> List[Dict[str, Any]]:
         """Process messages to handle nested image URL keys.
-        
+
         This function looks for image entries in messages that might have nested 'url' keys
         created by prepare_image_input in digital-agent, and flattens them to use 'image_url'
         directly. Modifies messages in place.
-        
+
         Args:
             messages: List of message dictionaries (modified in place)
-            
+
         Returns:
             The same messages list (for convenience)
         """
         for message in messages:
             # Check if message has 'content' and it's a list (multimodal content)
-            if 'content' in message and isinstance(message['content'], list):
-                for content_item in message['content']:
+            if "content" in message and isinstance(message["content"], list):
+                for content_item in message["content"]:
                     if isinstance(content_item, dict):
                         # Handle image entries with nested url key
-                        if (content_item.get('type') == 'image_url' and 
-                            'image_url' in content_item and 
-                            isinstance(content_item['image_url'], dict) and 
-                            'url' in content_item['image_url']):
-                            
+                        if (
+                            content_item.get("type") == "image_url"
+                            and "image_url" in content_item
+                            and isinstance(content_item["image_url"], dict)
+                            and "url" in content_item["image_url"]
+                        ):
+
                             # Extract the URL and flatten the structure in place
-                            url_value = content_item['image_url']['url']
-                            content_item['image_url'] = url_value
-        
+                            url_value = content_item["image_url"]["url"]
+                            content_item["image_url"] = url_value
+
         return messages
-    
+
     def build_executor_prompt(self, obs: Dict[str, Any]) -> Dict[str, Any]:
         """Build executor prompt using SvaV3's prompt building functionality.
-        
+
         Args:
             obs: BrowserGym observation dictionary
-            
+
         Returns:
             Dictionary containing:
             - prompt: rendered prompt string
@@ -225,24 +234,24 @@ class SubtaskPromptBuilder:
             - prompt_type: 'executor'
         """
         variables = self._prepare_prompt_variables(obs)
-        
+
         # Use SvaV3's prompt rendering to create the executor prompt
         prompt, images = prompts.render(**variables, block="executor")
 
         # Convert to messages format
         messages = prompt_to_messages(prompt, images=images)
-        
+
         # Process messages to handle nested image URL keys
         processed_messages = self._process_image_entries_in_messages(messages)
-        
+
         return processed_messages
-        
+
     def build_reward_model_prompt(self, obs: Dict[str, Any]) -> Dict[str, Any]:
         """Build reward model prompt using SvaV3's prompt building functionality.
-        
+
         Args:
             obs: BrowserGym observation dictionary
-            
+
         Returns:
             Dictionary containing:
             - prompt: rendered prompt string
@@ -251,49 +260,50 @@ class SubtaskPromptBuilder:
             - prompt_type: 'reward_model'
         """
         variables = self._prepare_prompt_variables(obs)
-        
+
         # Use SvaV3's prompt rendering to create the reward model prompt
         prompt, images = prompts.render(**variables, block="reward_model")
-        
+
         # Convert to messages format
         messages = prompt_to_messages(prompt, images=images)
-        
+
         # Process messages to handle nested image URL keys
         processed_messages = self._process_image_entries_in_messages(messages)
-        
-        return processed_messages            
+
+        return processed_messages
 
 
 @ray.remote(num_cpus=1)
 class SubtaskWorker:
     """Ray remote actor for subtask environments."""
-    
+
     def __init__(self, seed: int, env_kwargs: Dict[str, Any]):
         if not DIGITAL_AGENT_AVAILABLE:
-            raise ImportError("Digital agent components are required for subtask environment")
-        
+            raise ImportError(
+                "Digital agent components are required for subtask environment"
+            )
+
         self.seed = seed
         self.env_kwargs = env_kwargs
         self.env = None
         self.server_handler = None
         self.current_env_name = None
         self._rng = np.random.RandomState(seed)
-        
+
         # Default viewport configuration
         self.viewport_config = {
-            'width': env_kwargs.get('viewport_width', 1280),
-            'height': env_kwargs.get('viewport_height', 720)
+            "width": env_kwargs.get("viewport_width", 1280),
+            "height": env_kwargs.get("viewport_height", 720),
         }
-        
-        
+
     def _setup_environment(self, env_name: str) -> gym.Env:
         """Setup a subtask environment with proper server handling."""
         kwargs = {
             "evaluate_reward_on_terminal_msgs": True,
-            "headless": self.env_kwargs.get('headless', True),
-            "viewport": self.viewport_config
+            "headless": self.env_kwargs.get("headless", True),
+            "viewport": self.viewport_config,
         }
-        
+
         try:
             if "subtaskbench.online" in env_name:
                 port = find_unused_port()
@@ -306,40 +316,42 @@ class SubtaskWorker:
                         "disable-site-isolation-trials": True,
                         "disable-features": "VizDisplayCompositor",
                     },
-                    viewport_width=self.viewport_config['width'],
-                    viewport_height=self.viewport_config['height'],
+                    viewport_width=self.viewport_config["width"],
+                    viewport_height=self.viewport_config["height"],
                     debugging_port=port,
                 )
                 self.server_handler.setup_webreplay_server(
-                    run_headless=self.env_kwargs.get('headless', True)
+                    run_headless=self.env_kwargs.get("headless", True)
                 )
                 kwargs["cdp_port"] = port
                 kwargs["connect_via_cdp"] = True
-                
+
             elif "subtaskbench.static" in env_name:
                 self.server_handler = StaticWebAppServerSessionHandler(
-                    env_name.replace("browsergym/subtaskbench.", ""), 
-                    self.env_kwargs.get('static_port', 3000)
+                    env_name.replace("browsergym/subtaskbench.", ""),
+                    self.env_kwargs.get("static_port", 3000),
                 )
                 self.server_handler.setup_static_server(
-                    run_headless=self.env_kwargs.get('headless', True)
+                    run_headless=self.env_kwargs.get("headless", True)
                 )
                 kwargs["connect_via_cdp"] = False
-                
+
             # Create the environment
             env = env_utils.make(env_name, **kwargs)
-            
+
             # Setup action mapping
             action_set = HighLevelActionSet(
-                subsets=self.env_kwargs.get('action_subsets', ["chat", "infeas", "coord"]),
+                subsets=self.env_kwargs.get(
+                    "action_subsets", ["chat", "infeas", "coord"]
+                ),
                 strict=False,
-                multiaction=self.env_kwargs.get('allow_multiple_actions', False),
+                multiaction=self.env_kwargs.get("allow_multiple_actions", False),
                 demo_mode="off",
             )
             env.unwrapped.action_mapping = action_set.to_python_code
-            
+
             return env
-            
+
         except Exception as e:
             logger.error(f"Failed to setup environment {env_name}: {e}")
             if self.server_handler:
@@ -349,25 +361,25 @@ class SubtaskWorker:
                     pass
                 self.server_handler = None
             raise e
-    
+
     def reset(self, env_name: str) -> Tuple[Any, Dict[str, Any]]:
         """Reset the environment with a specific subtask environment."""
         # Clean up previous environment if different
         self._cleanup_current_env()
-            
+
         # Setup new environment
         self.env = self._setup_environment(env_name)
         self.current_env_name = env_name
 
         # Reset the environment
         obs, info = self.env.reset()
-        
+
         # Return observation (raw or text) and enhanced info
         info = dict(info or {})
-        info['goal'] = obs.get('goal', '')
-        info['available_actions'] = self._get_available_actions()
-        info['env_name'] = env_name
-        
+        info["goal"] = obs.get("goal", "")
+        info["available_actions"] = self._get_available_actions()
+        info["env_name"] = env_name
+
         # Return raw observation
         return obs, info
 
@@ -379,38 +391,44 @@ class SubtaskWorker:
         try:
             obs, reward, terminated, truncated, info = self.env.step(action)
             done = terminated or truncated
-            
+
             # Process info
             info = dict(info or {})
-            info['available_actions'] = self._get_available_actions()
-            info['terminated'] = terminated
-            info['truncated'] = truncated
-            
+            info["available_actions"] = self._get_available_actions()
+            info["terminated"] = terminated
+            info["truncated"] = truncated
+
             # Normalize reward - subtask environments typically return 0 or 1
             if reward > 0:
-                info['won'] = True
+                info["won"] = True
                 reward = 10.0  # Scale up for consistency with other envs
             else:
-                info['won'] = False
+                info["won"] = False
                 reward = 0.0
-            
+
             # Return raw observation
             return obs, reward, done, info
-            
+
         except Exception as e:
             logger.error(f"Error during step: {e}")
             # Return safe defaults on error
-            return {}, 0.0, True, {'error': str(e), 'available_actions': []}
-    
+            return {}, 0.0, True, {"error": str(e), "available_actions": []}
+
     def _get_available_actions(self) -> List[str]:
         """Get available actions for the current state."""
         # Subtask environments typically have open-ended action spaces
         # Return common web interaction actions
         return [
-            'click', 'type', 'scroll', 'key_press', 'hover', 
-            'drag_and_drop', 'wait', 'complete'
+            "click",
+            "type",
+            "scroll",
+            "key_press",
+            "hover",
+            "drag_and_drop",
+            "wait",
+            "complete",
         ]
-    
+
     def _cleanup_current_env(self):
         """Clean up current environment and server handler."""
         if self.env:
@@ -419,7 +437,7 @@ class SubtaskWorker:
             except Exception as e:
                 logger.warning(f"Error env.close(): {e}")
             self.env = None
-            
+
         if self.server_handler:
             try:
                 self.server_handler.cleanup()
@@ -429,7 +447,7 @@ class SubtaskWorker:
             self.server_handler = None
 
         self.current_env_name = None
-    
+
     def close(self):
         """Close the worker and clean up resources."""
         self._cleanup_current_env()
@@ -437,7 +455,7 @@ class SubtaskWorker:
 
 class SubtaskMultiProcessEnv(gym.Env):
     """A vectorized Ray-based wrapper for subtask environments."""
-    
+
     def __init__(
         self,
         seed: int = 0,
@@ -447,10 +465,12 @@ class SubtaskMultiProcessEnv(gym.Env):
         env_kwargs: Dict[str, Any] = None,
     ):
         super().__init__()
-        
+
         if not DIGITAL_AGENT_AVAILABLE:
-            raise ImportError("Digital agent components are required for subtask environment")
-        
+            raise ImportError(
+                "Digital agent components are required for subtask environment"
+            )
+
         # Initialize Ray if not already initialized
         if not ray.is_initialized():
             ray.init()
@@ -460,50 +480,56 @@ class SubtaskMultiProcessEnv(gym.Env):
         self.num_processes = env_num * group_n
         self.is_train = is_train
         self._rng = np.random.RandomState(seed)
-        
+
         # Default environment kwargs
-        self._env_kwargs = env_kwargs if env_kwargs is not None else {
-            'headless': True,
-            'viewport_width': 1280,
-            'viewport_height': 720,
-            'action_subsets': ["chat", "infeas", "coord"],
-            'allow_multiple_actions': False
-        }
-        
+        self._env_kwargs = (
+            env_kwargs
+            if env_kwargs is not None
+            else {
+                "headless": True,
+                "viewport_width": 1280,
+                "viewport_height": 720,
+                "action_subsets": ["chat", "infeas", "coord"],
+                "allow_multiple_actions": False,
+            }
+        )
+
         # Initialize workers
         self._workers = []
         for i in range(self.num_processes):
             worker = SubtaskWorker.remote(seed + i, self._env_kwargs)
             self._workers.append(worker)
-            
+
         # Initialize prompt builders - one per environment
         self.prompt_builders = []
         for i in range(self.num_processes):
             prompt_builder = SubtaskPromptBuilder()
             self.prompt_builders.append(prompt_builder)
-            
+
         # Define available subtask environments
         self.available_envs = [
             f"browsergym/subtaskbench.online.{i}" for i in range(239)
         ]
-        
+
         if not self.is_train:
             # Use a subset for evaluation
-            self.env_indices = list(range(min(len(self.available_envs), 10)))
+            self.env_indices = list(range(min(len(self.available_envs), 16)))
         else:
             # Use all available environments for training
             self.env_indices = list(range(len(self.available_envs)))
-            
-        logger.info(f"SubtaskMultiProcessEnv initialized with {len(self.env_indices)} environments")
-    
+
+        logger.info(
+            f"SubtaskMultiProcessEnv initialized with {len(self.env_indices)} environments"
+        )
+
     def reset(self) -> Tuple[List[Any], List[Dict[str, Any]]]:
         """Reset all environments with randomly selected subtask environments.
-        
+
         Returns:
             Tuple containing:
             - List of observations (raw dicts or prompt dicts depending on use_prompt_observations setting)
             - List of info dictionaries
-            
+
         When use_prompt_observations=True, observations are dictionaries with keys like:
         - 'executor': {'prompt': str, 'images': dict, 'messages': list}
         - 'reward_model': {'prompt': str, 'images': dict, 'messages': list}
@@ -515,7 +541,7 @@ class SubtaskMultiProcessEnv(gym.Env):
             env_name = self.available_envs[env_idx]
             # Repeat for group_n workers
             selected_envs.extend([env_name] * self.group_n)
-        
+
         # Send reset commands to all workers
         futures = []
         for worker, env_name in zip(self._workers, selected_envs):
@@ -528,42 +554,46 @@ class SubtaskMultiProcessEnv(gym.Env):
         for obs, info in results:
             obs_list.append(obs)
             info_list.append(info)
-        
+
         # Reset prompt builders with goals from observations
         goals = []
         for obs in obs_list:
-            goal = obs.get('goal', '') if isinstance(obs, dict) else ''
+            goal = obs.get("goal", "") if isinstance(obs, dict) else ""
             goals.append(goal)
         self.reset_prompt_builders(goals)
-            
+
         return obs_list, info_list
-    
-    def step(self, actions: List[str]) -> Tuple[List[Any], List[float], List[bool], List[Dict[str, Any]]]:
+
+    def step(
+        self, actions: List[str]
+    ) -> Tuple[List[Any], List[float], List[bool], List[Dict[str, Any]]]:
         """Execute actions in all environments.
-        
+
         Args:
             actions: List of action strings to execute
-            
+
         Returns:
             Tuple containing:
             - List of observations (raw dicts or prompt dicts depending on use_prompt_observations setting)
             - List of rewards
             - List of done flags
             - List of info dictionaries
-            
+
         When use_prompt_observations=True, observations are dictionaries with keys like:
         - 'executor': {'prompt': str, 'images': dict, 'messages': list}
         - 'reward_model': {'prompt': str, 'images': dict, 'messages': list}
         """
         if len(actions) != self.num_processes:
-            raise ValueError(f'Expected {self.num_processes} actions, got {len(actions)}')
-            
+            raise ValueError(
+                f"Expected {self.num_processes} actions, got {len(actions)}"
+            )
+
         # Send step commands to all workers
         futures = []
         for worker, action in zip(self._workers, actions):
             future = worker.step.remote(action)
             futures.append(future)
-            
+
         # Collect results
         results = ray.get(futures)
         obs_list, reward_list, done_list, info_list = [], [], [], []
@@ -574,107 +604,124 @@ class SubtaskMultiProcessEnv(gym.Env):
             info_list.append(info)
 
         return obs_list, reward_list, done_list, info_list
-    
+
     def build_executor_prompts(self, obs_list: List[Any]) -> List[Dict[str, Any]]:
         """Build executor prompts for all environments using their individual prompt builders.
-        
+
         Args:
             obs_list: List of observations from all environments
-            
+
         Returns:
             List of prompt dictionaries, one per environment
         """
         if len(obs_list) != self.num_processes:
-            raise ValueError(f'Expected {self.num_processes} observations, got {len(obs_list)}')
-            
+            raise ValueError(
+                f"Expected {self.num_processes} observations, got {len(obs_list)}"
+            )
+
         prompts = []
         for i, obs in enumerate(obs_list):
             prompt_dict = self.prompt_builders[i].build_executor_prompt(obs)
             prompts.append(prompt_dict)
-            
+
         return prompts
-    
+
     def build_reward_model_prompts(self, obs_list: List[Any]) -> List[Dict[str, Any]]:
         """Build reward model prompts for all environments using their individual prompt builders.
-        
+
         Args:
             obs_list: List of observations from all environments
-            
+
         Returns:
             List of prompt dictionaries, one per environment
         """
         if len(obs_list) != self.num_processes:
-            raise ValueError(f'Expected {self.num_processes} observations, got {len(obs_list)}')
-            
+            raise ValueError(
+                f"Expected {self.num_processes} observations, got {len(obs_list)}"
+            )
+
         prompts = []
         for i, obs in enumerate(obs_list):
             prompt_dict = self.prompt_builders[i].build_reward_model_prompt(obs)
             prompts.append(prompt_dict)
-            
+
         return prompts
-    
-    def update_prompt_builders_history(self, thinking_list: List[str], action_list: List[str]):
+
+    def update_prompt_builders_history(
+        self, thinking_list: List[str], action_list: List[str]
+    ):
         """Update the response history for all prompt builders.
-        
+
         Args:
             thinking_list: List of thinking/reasoning responses from the model
             action_list: List of actions taken by each environment
         """
-        if len(thinking_list) != self.num_processes or len(action_list) != self.num_processes:
-            raise ValueError(f'Expected {self.num_processes} thinking and action entries')
-            
+        if (
+            len(thinking_list) != self.num_processes
+            or len(action_list) != self.num_processes
+        ):
+            raise ValueError(
+                f"Expected {self.num_processes} thinking and action entries"
+            )
+
         for i, (thinking, action) in enumerate(zip(thinking_list, action_list)):
             self.prompt_builders[i].update_response_history(thinking, action)
-    
+
     def reset_prompt_builders(self, goals: List[str] = None):
         """Reset all prompt builders for new episodes.
-        
+
         Args:
             goals: Optional list of goals for each environment
         """
         if goals is not None and len(goals) != self.num_processes:
-            raise ValueError(f'Expected {self.num_processes} goals, got {len(goals)}')
-            
+            raise ValueError(f"Expected {self.num_processes} goals, got {len(goals)}")
+
         for i, prompt_builder in enumerate(self.prompt_builders):
             goal = goals[i] if goals is not None else None
             prompt_builder.reset(goal=goal)
-    
+
     def get_admissible_commands(self) -> List[List[str]]:
         """Get admissible commands for all environments."""
         # For subtask environments, return the common action set for all workers
         common_actions = [
-            'click', 'type', 'scroll', 'key_press', 'hover', 
-            'drag_and_drop', 'wait', 'complete'
+            "click",
+            "type",
+            "scroll",
+            "key_press",
+            "hover",
+            "drag_and_drop",
+            "wait",
+            "complete",
         ]
         return [common_actions] * self.num_processes
-    
+
     def close(self):
         """Close all workers and clean up resources."""
-        if getattr(self, '_closed', False):
+        if getattr(self, "_closed", False):
             return
-            
+
         # Close all workers
         close_futures = []
         for worker in self._workers:
             future = worker.close.remote()
             close_futures.append(future)
-            
+
         # Wait for all workers to close
         ray.get(close_futures)
-        
+
         # Kill all Ray actors
         for worker in self._workers:
             ray.kill(worker)
-            
+
         self._closed = True
-    
+
     def __del__(self):
         self.close()
 
 
 def build_subtask_envs(
     seed: int = 0,
-    env_num: int = 1,  
+    env_num: int = 1,
     group_n: int = 1,
     is_train: bool = True,
     env_kwargs: Dict[str, Any] = None,

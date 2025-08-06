@@ -23,14 +23,20 @@ from transformers import PreTrainedTokenizer, AutoProcessor
 import uuid
 import random
 from verl.models.transformers.qwen2_vl import get_rope_index
-from agent_system.multi_turn_rollout.utils import process_image, to_list_of_dict, torch_to_numpy, filter_group_data
+from agent_system.multi_turn_rollout.utils import (
+    process_image,
+    to_list_of_dict,
+    torch_to_numpy,
+    filter_group_data,
+)
 from agent_system.environments import EnvironmentManagerBase
 from typing import List, Dict
 from qwen_vl_utils import process_vision_info
 
 # Import action parsing utilities for BrowserGym action conversion
 import sys
-sys.path.append('/repo/digital-agent')
+
+sys.path.append("/repo/digital-agent")
 from orby.digitalagent.utils.action_parsing_utils import (
     extract_content_by_tags,
     extract_action,
@@ -57,17 +63,21 @@ SVA_REASONING_TAG = "reasoning"
 
 from dataclasses import dataclass
 
+
 @dataclass
 class RewardModelResponse:
     """The response from the reward model"""
+
     should_end: bool
     goal_achieved: bool
     answer: str
     reasoning: str
 
+
 @dataclass
 class ExecutorResponse:
     """The response from the executor model"""
+
     action: str
     thinking: str
 
@@ -76,7 +86,7 @@ class TrajectoryCollectorWithModel:
     def __init__(self, config, tokenizer: PreTrainedTokenizer, processor=None):
         """
         Initialize the TrajectoryProcessor class.
-        
+
         Parameters:
             config: Configuration object containing data processing settings
             tokenizer (PreTrainedTokenizer): Tokenizer for text encoding and decoding
@@ -93,19 +103,19 @@ class TrajectoryCollectorWithModel:
         obs: Dict,
     ):
         """
-        Process a single observation sample, organizing environment observations (text and/or images) 
+        Process a single observation sample, organizing environment observations (text and/or images)
         into a format processable by the model.
-        
+
         Parameters:
             item (int): Sample index in the batch
             gen_batch (DataProto): Batch data containing original prompts
             obs (Dict): Environment observation, may contain 'text', 'image', 'anchor' keys
-        
+
         Returns:
             dict: Contains processed input data such as input_ids, attention_mask, etc.
         """
 
-        data_source = gen_batch.non_tensor_batch['data_source'][item]
+        data_source = gen_batch.non_tensor_batch["data_source"][item]
 
         messages = obs[item]
         raw_prompt = self.processor.apply_chat_template(
@@ -138,9 +148,13 @@ class TrajectoryCollectorWithModel:
             elif self.config.data.truncation == "middle":
                 left_half = self.config.data.max_prompt_length // 2
                 right_half = self.config.data.max_prompt_length - left_half
-                raw_prompt_ids = raw_prompt_ids[:left_half] + raw_prompt_ids[-right_half:]
+                raw_prompt_ids = (
+                    raw_prompt_ids[:left_half] + raw_prompt_ids[-right_half:]
+                )
             elif self.config.data.truncation == "error":
-                raise RuntimeError(f"Prompt length {len(raw_prompt_ids)} is longer than {self.config.data.max_prompt_length}.")
+                raise RuntimeError(
+                    f"Prompt length {len(raw_prompt_ids)} is longer than {self.config.data.max_prompt_length}."
+                )
 
         input_ids, attention_mask = verl_F.postprocess_data(
             input_ids=input_ids,
@@ -158,15 +172,15 @@ class TrajectoryCollectorWithModel:
             video_grid_thw=model_inputs.get("video_grid_thw"),
             second_per_grid_ts=model_inputs.get("second_per_grid_ts"),
             attention_mask=attention_mask[0],
-        ) # (1, 3, seq_len)
-        
+        )  # (1, 3, seq_len)
+
         row_dict = {
-            'input_ids': input_ids[0],
-            'attention_mask': attention_mask[0],
-            'position_ids': position_ids,
-            'index': item,
-            'data_source': data_source,
-            'raw_prompt_ids': raw_prompt_ids,
+            "input_ids": input_ids[0],
+            "attention_mask": attention_mask[0],
+            "position_ids": position_ids,
+            "index": item,
+            "data_source": data_source,
+            "raw_prompt_ids": raw_prompt_ids,
         }
 
         if "second_per_grid_ts" in model_inputs:
@@ -183,25 +197,25 @@ class TrajectoryCollectorWithModel:
 
     def preprocess_batch(
         self,
-        gen_batch: DataProto, 
-        obs: Dict, 
+        gen_batch: DataProto,
+        obs: Dict,
     ) -> DataProto:
         """
         Process a batch of observation samples, converting environment observations into model-processable format.
-        
+
         Parameters:
             gen_batch (DataProto): Batch data containing original prompts
             obs (Dict): Environment observation dictionary
                 - 'text' (None or List[str]): Text observation data
                 - 'image' (np.ndarray or torch.Tensor): Image observation data
                 - 'anchor' (None or Any): Anchor observation without any histories or additional info. (for GiGPO only).
-        
+
         Returns:
             DataProto: Contains processed batch data with preserved metadata
         """
-        batch_size = len(gen_batch.batch['input_ids'])
+        batch_size = len(gen_batch.batch["input_ids"])
         processed_samples = []
-        
+
         # Process each sample in parallel
         for item in range(batch_size):
             # Extract per-sample observations
@@ -211,36 +225,35 @@ class TrajectoryCollectorWithModel:
                 obs=obs,
             )
             processed_samples.append(processed)
-        
+
         # Aggregate batch data
         batch = collate_fn(processed_samples)
-        
+
         # Create DataProto with preserved metadata
         new_batch = DataProto.from_single_dict(
-            data=batch,
-            meta_info=gen_batch.meta_info
+            data=batch, meta_info=gen_batch.meta_info
         )
 
         return new_batch
 
     def gather_rollout_data(
-            self,
-            total_batch_list: List[List[Dict]],
-            episode_rewards: np.ndarray,
-            episode_lengths: np.ndarray,
-            success: Dict[str, np.ndarray],
-            traj_uid: np.ndarray,
-            ) -> DataProto:
+        self,
+        total_batch_list: List[List[Dict]],
+        episode_rewards: np.ndarray,
+        episode_lengths: np.ndarray,
+        success: Dict[str, np.ndarray],
+        traj_uid: np.ndarray,
+    ) -> DataProto:
         """
         Collect and organize trajectory data, handling batch size adjustments to meet parallel training requirements.
-        
+
         Parameters:
             total_batch_list (List[List[Dict]): List of trajectory data for each environment
             episode_rewards (np.ndarray): Total rewards for each environment
             episode_lengths (np.ndarray): Total steps for each environment
             success (Dict[str, np.ndarray]): Success samples for each environment
             traj_uid (np.ndarray): Trajectory unique identifiers
-        
+
         Returns:
             DataProto: Collected and organized trajectory data
         """
@@ -257,23 +270,25 @@ class TrajectoryCollectorWithModel:
         success_rate = {}
         for key, value in success.items():
             success_rate[key] = np.mean(value)
-        
+
         effective_batch = []
         for bs in range(batch_size):
             # sum the rewards for each data in total_batch_list[bs]
             for data in total_batch_list[bs]:
-                assert traj_uid[bs] == data['traj_uid'], "data is not from the same trajectory"
-                if data['active_masks']:
+                assert (
+                    traj_uid[bs] == data["traj_uid"]
+                ), "data is not from the same trajectory"
+                if data["active_masks"]:
                     # episode_rewards
-                    data['episode_rewards'] = episode_rewards[bs]
-                    data['episode_rewards_mean'] = episode_rewards_mean
-                    data['episode_rewards_min'] = episode_rewards_min
-                    data['episode_rewards_max'] = episode_rewards_max
+                    data["episode_rewards"] = episode_rewards[bs]
+                    data["episode_rewards_mean"] = episode_rewards_mean
+                    data["episode_rewards_min"] = episode_rewards_min
+                    data["episode_rewards_max"] = episode_rewards_max
                     # episode_lengths
-                    data['episode_lengths'] = episode_lengths[bs]
-                    data['episode_lengths_mean'] = episode_lengths_mean
-                    data['episode_lengths_min'] = episode_lengths_min
-                    data['episode_lengths_max'] = episode_lengths_max
+                    data["episode_lengths"] = episode_lengths[bs]
+                    data["episode_lengths_mean"] = episode_lengths_mean
+                    data["episode_lengths_min"] = episode_lengths_min
+                    data["episode_lengths_max"] = episode_lengths_max
                     # success_rate
                     for key, value in success_rate.items():
                         data[key] = value
@@ -281,25 +296,23 @@ class TrajectoryCollectorWithModel:
                     effective_batch.append(data)
 
         # Convert trajectory data to DataProto format
-        gen_batch_output = DataProto.from_single_dict(
-            data=collate_fn(effective_batch)
-        )
+        gen_batch_output = DataProto.from_single_dict(data=collate_fn(effective_batch))
         return gen_batch_output
 
     def vanilla_multi_turn_loop(
-            self,
-            gen_batch: DataProto, 
-            actor_rollout_wg,
-            envs: EnvironmentManagerBase,
-            ) -> DataProto:
+        self,
+        gen_batch: DataProto,
+        actor_rollout_wg,
+        envs: EnvironmentManagerBase,
+    ) -> DataProto:
         """
         Collects trajectories through parallel agent-environment agent_loop using the model.
-        
+
         Parameters:
             gen_batch (DataProto): Initial batch with prompts to start the agent_loop
             actor_rollout_wg: Worker group containing the actor model for policy decisions
             envs (EnvironmentManagerBase): Environment manager containing parallel environment instances
-        
+
         Returns:
             total_batch_list (List[Dict]): List of trajectory data for each environment
             episode_rewards (np.ndarray): Total rewards for each environment
@@ -309,28 +322,39 @@ class TrajectoryCollectorWithModel:
         """
         # Initial observations from the environment
         obs, infos = envs.reset()
+        goals = [o.get("goal", None) for o in obs]
+        print("Resetting envs with the goals:", goals)
+
         # Initialize trajectory collection
         lenght_obs = len(obs)
 
         if len(gen_batch.batch) != lenght_obs and self.config.env.rollout.n > 0:
-            gen_batch = gen_batch.repeat(repeat_times=self.config.env.rollout.n, interleave=True)
-        assert len(gen_batch.batch) == lenght_obs, f"gen_batch size {len(gen_batch.batch)} does not match obs size {lenght_obs}"
+            gen_batch = gen_batch.repeat(
+                repeat_times=self.config.env.rollout.n, interleave=True
+            )
+        assert (
+            len(gen_batch.batch) == lenght_obs
+        ), f"gen_batch size {len(gen_batch.batch)} does not match obs size {lenght_obs}"
 
-        batch_size = len(gen_batch.batch['input_ids'])
+        batch_size = len(gen_batch.batch["input_ids"])
         batch_output = None
-        
-        if self.config.env.rollout.n > 0: # env grouping
+
+        if self.config.env.rollout.n > 0:  # env grouping
             uid_batch = []
             for i in range(batch_size):
                 if i % self.config.env.rollout.n == 0:
                     uid = str(uuid.uuid4())
                 uid_batch.append(uid)
             uid_batch = np.array(uid_batch, dtype=object)
-        else: # no env grouping, set all to the same uid
+        else:  # no env grouping, set all to the same uid
             uid = str(uuid.uuid4())
-            uid_batch = np.array([uid for _ in range(len(gen_batch.batch))], dtype=object)
+            uid_batch = np.array(
+                [uid for _ in range(len(gen_batch.batch))], dtype=object
+            )
         is_done = np.zeros(batch_size, dtype=bool)
-        traj_uid = np.array([str(uuid.uuid4()) for _ in range(batch_size)], dtype=object)
+        traj_uid = np.array(
+            [str(uuid.uuid4()) for _ in range(batch_size)], dtype=object
+        )
         total_batch_list = [[] for _ in range(batch_size)]
         total_infos = [[] for _ in range(batch_size)]
         episode_lengths = np.zeros(batch_size, dtype=np.int32)
@@ -344,59 +368,81 @@ class TrajectoryCollectorWithModel:
             rm_batch = self.preprocess_batch(gen_batch=gen_batch, obs=rm_prompts)
             rm_batch_input = self._prepare_batch_for_generation(rm_batch, gen_batch)
             rm_batch_output = actor_rollout_wg.generate_sequences(rm_batch_input)
-            rm_responses = self.tokenizer.batch_decode(rm_batch_output.batch['responses'], skip_special_tokens=True)
-            
+            rm_responses = self.tokenizer.batch_decode(
+                rm_batch_output.batch["responses"], skip_special_tokens=True
+            )
+
             # Step 2: Generate executor responses for all environments
             executor_prompts = envs.envs.build_executor_prompts(obs)
-            executor_batch = self.preprocess_batch(gen_batch=gen_batch, obs=executor_prompts)
-            executor_batch_input = self._prepare_batch_for_generation(executor_batch, gen_batch)
-            executor_batch_output = actor_rollout_wg.generate_sequences(executor_batch_input)
-            executor_responses = self.tokenizer.batch_decode(executor_batch_output.batch['responses'], skip_special_tokens=True)
-            
+            executor_batch = self.preprocess_batch(
+                gen_batch=gen_batch, obs=executor_prompts
+            )
+            executor_batch_input = self._prepare_batch_for_generation(
+                executor_batch, gen_batch
+            )
+            executor_batch_output = actor_rollout_wg.generate_sequences(
+                executor_batch_input
+            )
+            executor_responses = self.tokenizer.batch_decode(
+                executor_batch_output.batch["responses"], skip_special_tokens=True
+            )
+
             # Step 3: Parse responses and prepare actions
             should_end_batch = []
             actions = []
             executor_thinking_list = []
             executor_action_list = []
             executor_indices = []
-            
+
             for i, rm_response in enumerate(rm_responses):
                 # Parse reward model response
                 parsed_rm_response = self._parse_reward_model_response(rm_response)
                 should_end_batch.append(parsed_rm_response.should_end)
-                
+
                 if parsed_rm_response.should_end:
                     # Use reward model response to create final action
-                    final_action = self._create_action_from_reward_model_response(parsed_rm_response)
+                    final_action = self._create_action_from_reward_model_response(
+                        parsed_rm_response
+                    )
                     actions.append(final_action)
                 else:
                     try:
                         # Parse executor response to extract thinking and action
-                        parsed_executor_response = self._parse_model_response(executor_responses[i])                    
+                        parsed_executor_response = self._parse_model_response(
+                            executor_responses[i]
+                        )
                         # Convert parsed action to BrowserGym format
-                        executor_action = self._convert_response_to_browsergym_action(parsed_executor_response.action)
+                        executor_action = self._convert_response_to_browsergym_action(
+                            parsed_executor_response.action
+                        )
                     except:
                         executor_action = None
                     actions.append(executor_action)
-                    
+
                     # Store executor data for history update (only for executor responses)
                     executor_thinking_list.append(parsed_executor_response.thinking)
-                    executor_action_list.append(parsed_executor_response.action)  # Use original action string, not converted
+                    executor_action_list.append(
+                        parsed_executor_response.action
+                    )  # Use original action string, not converted
                     executor_indices.append(i)
-            
+
             # Update prompt builders history only for executor responses
             # Create full-sized lists with empty strings for non-executor responses
             full_thinking_list = [None] * len(actions)
             full_action_list = [None] * len(actions)
 
             # Fill in executor responses at their correct positions
-            for idx, (thinking, action) in zip(executor_indices, zip(executor_thinking_list, executor_action_list)):
+            for idx, (thinking, action) in zip(
+                executor_indices, zip(executor_thinking_list, executor_action_list)
+            ):
                 full_thinking_list[idx] = thinking
                 full_action_list[idx] = action
-                
+
             # Only call update if we have any executor responses
-            envs.envs.update_prompt_builders_history(full_thinking_list, full_action_list)
-            
+            envs.envs.update_prompt_builders_history(
+                full_thinking_list, full_action_list
+            )
+
             next_obs, rewards, dones, infos = envs.step(actions)
 
             if len(rewards.shape) == 2:
@@ -410,29 +456,46 @@ class TrajectoryCollectorWithModel:
 
             # Create reward tensor, only assign rewards for active environments
             episode_rewards += torch_to_numpy(rewards) * torch_to_numpy(active_masks)
-            print(_step, rewards, dones, episode_rewards)
+            print("On-policy rollouts step", _step)
+            print("Step rewards", rewards)
+            print("Trajectory rewards", episode_rewards)
+            print("Done", dones)
 
-            assert len(rewards) == batch_size, f"env should return rewards for all environments, got {len(rewards)} rewards for {batch_size} environments"
-            
+            assert (
+                len(rewards) == batch_size
+            ), f"env should return rewards for all environments, got {len(rewards)} rewards for {batch_size} environments"
+
             # Step 4: Add both reward model and executor batches to trajectory
             # Prepare reward model batch for trajectory
-            rm_batch.non_tensor_batch['uid'] = uid_batch
-            rm_batch.non_tensor_batch['traj_uid'] = traj_uid
-            rm_batch.non_tensor_batch['rewards'] = torch_to_numpy(rewards, is_object=True)
-            rm_batch.non_tensor_batch['active_masks'] = torch_to_numpy(active_masks, is_object=True)
-            rm_batch.non_tensor_batch['is_action_valid'] = np.ones(batch_size, dtype=bool)  # Reward model always valid
-            rm_batch.non_tensor_batch['step_type'] = ['reward_model'] * batch_size
+            rm_batch.non_tensor_batch["uid"] = uid_batch
+            rm_batch.non_tensor_batch["traj_uid"] = traj_uid
+            rm_batch.non_tensor_batch["rewards"] = torch_to_numpy(
+                rewards, is_object=True
+            )
+            rm_batch.non_tensor_batch["active_masks"] = torch_to_numpy(
+                active_masks, is_object=True
+            )
+            rm_batch.non_tensor_batch["is_action_valid"] = np.ones(
+                batch_size, dtype=bool
+            )  # Reward model always valid
+            rm_batch.non_tensor_batch["step_type"] = ["reward_model"] * batch_size
             rm_batch = rm_batch.union(rm_batch_output)
 
-            # Prepare executor batch for trajectory  
-            executor_batch.non_tensor_batch['uid'] = uid_batch
-            executor_batch.non_tensor_batch['traj_uid'] = traj_uid
-            executor_batch.non_tensor_batch['rewards'] = torch_to_numpy(rewards, is_object=True)
-            executor_batch.non_tensor_batch['active_masks'] = torch_to_numpy(active_masks, is_object=True)
-            executor_batch.non_tensor_batch['is_action_valid'] = action_validity  # Use actual action validity
-            executor_batch.non_tensor_batch['step_type'] = ['executor'] * batch_size
+            # Prepare executor batch for trajectory
+            executor_batch.non_tensor_batch["uid"] = uid_batch
+            executor_batch.non_tensor_batch["traj_uid"] = traj_uid
+            executor_batch.non_tensor_batch["rewards"] = torch_to_numpy(
+                rewards, is_object=True
+            )
+            executor_batch.non_tensor_batch["active_masks"] = torch_to_numpy(
+                active_masks, is_object=True
+            )
+            executor_batch.non_tensor_batch["is_action_valid"] = (
+                action_validity  # Use actual action validity
+            )
+            executor_batch.non_tensor_batch["step_type"] = ["executor"] * batch_size
             executor_batch = executor_batch.union(executor_batch_output)
-            
+
             # Convert to list format
             rm_batch_list: list[dict] = to_list_of_dict(rm_batch)
             executor_batch_list: list[dict] = to_list_of_dict(executor_batch)
@@ -463,24 +526,24 @@ class TrajectoryCollectorWithModel:
             # Break if all environments are done
             if is_done.all():
                 break
-        
+
         success: Dict[str, np.ndarray] = envs.success_evaluator(
             total_infos=total_infos,
             total_batch_list=total_batch_list,
-            episode_rewards=episode_rewards, 
+            episode_rewards=episode_rewards,
             episode_lengths=episode_lengths,
         )
-        
+
         return total_batch_list, episode_rewards, episode_lengths, success, traj_uid
-    
+
     def dynamic_multi_turn_loop(
-            self,
-            gen_batch: DataProto, 
-            actor_rollout_wg,
-            envs: EnvironmentManagerBase,
-            ) -> DataProto:
+        self,
+        gen_batch: DataProto,
+        actor_rollout_wg,
+        envs: EnvironmentManagerBase,
+    ) -> DataProto:
         """
-        Conduct dynamic rollouts until a target batch size is met. 
+        Conduct dynamic rollouts until a target batch size is met.
         Keeps sampling until the desired number of effective trajectories is collected.
         Adopted from DAPO (https://arxiv.org/abs/2503.14476)
 
@@ -504,26 +567,37 @@ class TrajectoryCollectorWithModel:
         try_count: int = 0
         max_try_count = self.config.algorithm.filter_groups.max_num_gen_batches
 
-        while len(total_batch_list) < self.config.data.train_batch_size * self.config.env.rollout.n and try_count < max_try_count:
+        while (
+            len(total_batch_list)
+            < self.config.data.train_batch_size * self.config.env.rollout.n
+            and try_count < max_try_count
+        ):
 
             if len(total_batch_list) > 0:
-                print(f"valid num={len(total_batch_list)} < target num={self.config.data.train_batch_size * self.config.env.rollout.n}. Keep generating... ({try_count}/{max_try_count})")
+                print(
+                    f"valid num={len(total_batch_list)} < target num={self.config.data.train_batch_size * self.config.env.rollout.n}. Keep generating... ({try_count}/{max_try_count})"
+                )
             try_count += 1
 
-            batch_list, episode_rewards, episode_lengths, success, traj_uid = self.vanilla_multi_turn_loop(
-                gen_batch=gen_batch,
-                actor_rollout_wg=actor_rollout_wg,
-                envs=envs,
+            batch_list, episode_rewards, episode_lengths, success, traj_uid = (
+                self.vanilla_multi_turn_loop(
+                    gen_batch=gen_batch,
+                    actor_rollout_wg=actor_rollout_wg,
+                    envs=envs,
+                )
             )
-            batch_list, episode_rewards, episode_lengths, success, traj_uid = filter_group_data(batch_list=batch_list,
-                                                                                                episode_rewards=episode_rewards, 
-                                                                                                episode_lengths=episode_lengths, 
-                                                                                                success=success, 
-                                                                                                traj_uid=traj_uid, 
-                                                                                                config=self.config,
-                                                                                                last_try=(try_count == max_try_count),
-                                                                                                )
-            
+            batch_list, episode_rewards, episode_lengths, success, traj_uid = (
+                filter_group_data(
+                    batch_list=batch_list,
+                    episode_rewards=episode_rewards,
+                    episode_lengths=episode_lengths,
+                    success=success,
+                    traj_uid=traj_uid,
+                    config=self.config,
+                    last_try=(try_count == max_try_count),
+                )
+            )
+
             total_batch_list += batch_list
             total_episode_rewards.append(episode_rewards)
             total_episode_lengths.append(episode_lengths)
@@ -532,18 +606,27 @@ class TrajectoryCollectorWithModel:
 
         total_episode_rewards = np.concatenate(total_episode_rewards, axis=0)
         total_episode_lengths = np.concatenate(total_episode_lengths, axis=0)
-        total_success = {key: np.concatenate([success[key] for success in total_success], axis=0) for key in total_success[0].keys()}
+        total_success = {
+            key: np.concatenate([success[key] for success in total_success], axis=0)
+            for key in total_success[0].keys()
+        }
         total_traj_uid = np.concatenate(total_traj_uid, axis=0)
 
-        return total_batch_list, total_episode_rewards, total_episode_lengths, total_success, total_traj_uid
+        return (
+            total_batch_list,
+            total_episode_rewards,
+            total_episode_lengths,
+            total_success,
+            total_traj_uid,
+        )
 
     def multi_turn_loop(
-            self,
-            gen_batch: DataProto, 
-            actor_rollout_wg,
-            envs: EnvironmentManagerBase,
-            is_train: bool = True,
-            ) -> DataProto:
+        self,
+        gen_batch: DataProto,
+        actor_rollout_wg,
+        envs: EnvironmentManagerBase,
+        is_train: bool = True,
+    ) -> DataProto:
         """
         Select and run the appropriate rollout loop (dynamic or vanilla) using the model.
 
@@ -559,16 +642,26 @@ class TrajectoryCollectorWithModel:
         # Initial observations from the environment
         if self.config.algorithm.filter_groups.enable and is_train:
             # Dynamic Sampling (for DAPO and Dynamic GiGPO)
-            total_batch_list, total_episode_rewards, total_episode_lengths, total_success, total_traj_uid = \
-                self.dynamic_multi_turn_loop(
+            (
+                total_batch_list,
+                total_episode_rewards,
+                total_episode_lengths,
+                total_success,
+                total_traj_uid,
+            ) = self.dynamic_multi_turn_loop(
                 gen_batch=gen_batch,
                 actor_rollout_wg=actor_rollout_wg,
                 envs=envs,
             )
         else:
-            # Vanilla Sampling   
-            total_batch_list, total_episode_rewards, total_episode_lengths, total_success, total_traj_uid = \
-                self.vanilla_multi_turn_loop(
+            # Vanilla Sampling
+            (
+                total_batch_list,
+                total_episode_rewards,
+                total_episode_lengths,
+                total_success,
+                total_traj_uid,
+            ) = self.vanilla_multi_turn_loop(
                 gen_batch=gen_batch,
                 actor_rollout_wg=actor_rollout_wg,
                 envs=envs,
@@ -576,7 +669,6 @@ class TrajectoryCollectorWithModel:
         assert len(total_batch_list) == len(total_episode_rewards)
         assert len(total_batch_list) == len(total_episode_lengths)
         assert len(total_batch_list) == len(total_traj_uid)
-        
 
         # Create trajectory data
         gen_batch_output: DataProto = self.gather_rollout_data(
@@ -588,32 +680,33 @@ class TrajectoryCollectorWithModel:
         )
 
         return gen_batch_output
-    
+
     def _extract_tag_content(self, text: str, tag: str) -> str:
         """Extract content from XML-style tags.
-        
+
         Args:
             text: The text to search in
             tag: The tag name to extract content from
-            
+
         Returns:
             str: The content inside the tags, or empty string if not found
         """
         import re
+
         pattern = f"<{tag}>(.*?)</{tag}>"
         match = re.search(pattern, text, re.IGNORECASE | re.DOTALL)
         if match:
             return match.group(1).strip()
         return ""
-    
+
     def _parse_model_response(self, text_response: str) -> ExecutorResponse:
         """
         Parse executor model response to extract thinking and action.
         Adapted from sva_v3.py _parse_model_response method.
-        
+
         Args:
             text_response (str): The response from the model
-            
+
         Returns:
             ExecutorResponse: The parsed action and thinking
         """
@@ -632,15 +725,17 @@ class TrajectoryCollectorWithModel:
             raise ValueError("No action found in the response.")
 
         return ExecutorResponse(action, thinking)
-    
-    def _parse_reward_model_response(self, reward_model_response: str) -> RewardModelResponse:
+
+    def _parse_reward_model_response(
+        self, reward_model_response: str
+    ) -> RewardModelResponse:
         """
         Parse reward model response to extract should_end, goal_achieved, answer, and reasoning.
         Adapted from sva_v3.py _parse_reward_model_response method.
-        
+
         Args:
             reward_model_response (str): The response from the reward model
-            
+
         Returns:
             RewardModelResponse: The parsed response from the reward model
         """
@@ -672,30 +767,32 @@ class TrajectoryCollectorWithModel:
             reasoning = ""
 
         return RewardModelResponse(should_end, goal_achieved, answer, reasoning)
-    
+
     def _convert_response_to_browsergym_action(self, action: str) -> str:
         """
         Convert the response to a BrowserGym action.
         Adapted from sva_v3.py _convert_response_to_browsergym_action method.
-        
+
         Args:
             action: The action string from the model response
-            
+
         Returns:
             str: The converted BrowserGym action
         """
         if extract_action(action) not in BrowserGymActions.get_action_space():
             raise ValueError(f"Invalid action: {action}")
         return eval(action)
-    
-    def _create_action_from_reward_model_response(self, reward_model_response: RewardModelResponse) -> str:
+
+    def _create_action_from_reward_model_response(
+        self, reward_model_response: RewardModelResponse
+    ) -> str:
         """
         Create a return action from the parsed reward model response.
         Adapted from sva_v3.py _create_action_from_reward_model_response method.
-        
+
         Args:
             reward_model_response (RewardModelResponse): The parsed response from the reward model
-            
+
         Returns:
             str: The final action string (typically a complete action)
         """
@@ -703,58 +800,65 @@ class TrajectoryCollectorWithModel:
             return complete(answer=reward_model_response.answer)
         else:
             return complete(infeasible_reason=reward_model_response.reasoning)
-    
+
     def _filter_batch_by_mask(self, batch: DataProto, mask: List[bool]) -> DataProto:
         """Filter a DataProto batch by a boolean mask.
-        
+
         Args:
             batch: The DataProto batch to filter
             mask: Boolean mask indicating which items to keep
-            
+
         Returns:
             DataProto: Filtered batch containing only items where mask is True
         """
         # Create filtered batch data
         filtered_batch = {}
         filtered_non_tensor_batch = {}
-        
+
         # Filter tensor batch
         for key, value in batch.batch.items():
-            if hasattr(value, '__len__') and len(value) == len(mask):
+            if hasattr(value, "__len__") and len(value) == len(mask):
                 filtered_batch[key] = [v for i, v in enumerate(value) if mask[i]]
             else:
                 filtered_batch[key] = value
-        
-        # Filter non-tensor batch  
+
+        # Filter non-tensor batch
         for key, value in batch.non_tensor_batch.items():
-            if hasattr(value, '__len__') and len(value) == len(mask):
-                filtered_non_tensor_batch[key] = [v for i, v in enumerate(value) if mask[i]]
+            if hasattr(value, "__len__") and len(value) == len(mask):
+                filtered_non_tensor_batch[key] = [
+                    v for i, v in enumerate(value) if mask[i]
+                ]
             else:
                 filtered_non_tensor_batch[key] = value
-        
+
         # Create new DataProto
         return DataProto.from_single_dict(
-            data={'batch': filtered_batch, 'non_tensor_batch': filtered_non_tensor_batch},
-            meta_info=batch.meta_info
+            data={
+                "batch": filtered_batch,
+                "non_tensor_batch": filtered_non_tensor_batch,
+            },
+            meta_info=batch.meta_info,
         )
 
-    def _prepare_batch_for_generation(self, batch: DataProto, gen_batch: DataProto) -> DataProto:
+    def _prepare_batch_for_generation(
+        self, batch: DataProto, gen_batch: DataProto
+    ) -> DataProto:
         """Prepare batch for model generation by removing keys that are not needed.
-        
+
         Args:
             batch: The processed batch from preprocess_batch
             gen_batch: The original generation batch for metadata
-            
+
         Returns:
             DataProto: Batch ready for model generation with unnecessary keys removed
         """
         # Standard keys to remove from tensor batch
         batch_keys_to_pop = ["input_ids", "attention_mask", "position_ids"]
-        
+
         # Standard keys to remove from non_tensor_batch
         # raw_prompt_ids is very important to be used by vllm rollout, do not remove.
         non_tensor_batch_keys_to_pop = ["raw_prompt_ids"]
-        
+
         # Conditionally add keys that might exist
         if "multi_modal_data" in batch.non_tensor_batch:
             non_tensor_batch_keys_to_pop.append("multi_modal_data")
@@ -768,9 +872,8 @@ class TrajectoryCollectorWithModel:
             batch_keys=batch_keys_to_pop,
             non_tensor_batch_keys=non_tensor_batch_keys_to_pop,
         )
-        
+
         # Set metadata
         batch_input.meta_info = gen_batch.meta_info
-        
-        return batch_input
 
+        return batch_input
