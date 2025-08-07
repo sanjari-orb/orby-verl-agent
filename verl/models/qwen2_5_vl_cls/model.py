@@ -144,6 +144,10 @@ class Qwen2_5_VLForTokenClassification(Qwen2_5_VLPreTrainedModel):
             #max_length=max_length,
         )
 
+        # The critic model needs all token logits.
+        return outputs
+
+    '''
         sequence_output = outputs.last_hidden_state  # (bsz, seq_len, hidden_size)
         batch_size, seq_len, _ = sequence_output.size()
 
@@ -175,7 +179,7 @@ class Qwen2_5_VLForTokenClassification(Qwen2_5_VLPreTrainedModel):
             hidden_states=outputs.hidden_states,
             attentions=outputs.attentions,
         )
-
+    '''
     def get_input_embeddings(self):
         return self.model.embed_tokens
 
