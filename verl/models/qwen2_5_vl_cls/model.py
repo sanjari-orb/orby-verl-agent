@@ -140,8 +140,8 @@ class Qwen2_5_VLForTokenClassification(Qwen2_5_VLPreTrainedModel):
             output_hidden_states=output_hidden_states,
             return_dict=return_dict,
             cache_position=cache_position,
-            cu_seq_lens=cu_seq_lens,
-            max_length=max_length,
+            #cu_seq_lens=cu_seq_lens,
+            #max_length=max_length,
         )
 
         sequence_output = outputs.last_hidden_state  # (bsz, seq_len, hidden_size)
