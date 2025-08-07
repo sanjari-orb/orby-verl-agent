@@ -23,6 +23,7 @@ import numpy as np
 import socket
 import time
 import logging
+import signal
 from typing import List, Dict, Any, Optional, Tuple
 
 logger = logging.getLogger(__name__)
@@ -289,6 +290,7 @@ class SubtaskWorker:
         self.server_handler = None
         self.current_env_name = None
         self._rng = np.random.RandomState(seed)
+        self.is_bad_worker = False
 
         # Default viewport configuration
         self.viewport_config = {
@@ -384,12 +386,29 @@ class SubtaskWorker:
         return obs, info
 
     def step(self, action: str) -> Tuple[Any, float, bool, Dict[str, Any]]:
-        """Execute a step in the environment."""
+        """Execute a step in the environment with timeout protection."""
         if self.env is None:
             raise RuntimeError("Environment not initialized. Call reset() first.")
+        
+        if self.is_bad_worker:
+            # Return dummy values for bad workers
+            dummy_obs = {"screenshot": None, "goal": ""}
+            return dummy_obs, 0.0, True, {"bad_worker": True, "available_actions": []}
+
+        def timeout_handler(signum, frame):
+            raise TimeoutError("Step timeout after 60 seconds")
 
         try:
+            # Set up signal handler for timeout
+            old_handler = signal.signal(signal.SIGALRM, timeout_handler)
+            signal.alarm(60)  # 60 second timeout
+            
             obs, reward, terminated, truncated, info = self.env.step(action)
+            
+            # Cancel the alarm
+            signal.alarm(0)
+            signal.signal(signal.SIGALRM, old_handler)
+            
             done = terminated or truncated
 
             # Process info
@@ -409,7 +428,19 @@ class SubtaskWorker:
             # Return raw observation
             return obs, reward, done, info
 
+        except TimeoutError:
+            logger.error(f"Step timeout after 60 seconds, marking worker as bad")
+            self.is_bad_worker = True
+            # Cancel alarm and restore handler in case of timeout
+            signal.alarm(0)
+            signal.signal(signal.SIGALRM, old_handler)
+            # Return dummy values
+            dummy_obs = {"screenshot": None, "goal": ""}
+            return dummy_obs, 0.0, True, {"timeout": True, "bad_worker": True, "available_actions": []}
         except Exception as e:
+            # Cancel alarm and restore handler in case of other exceptions
+            signal.alarm(0)
+            signal.signal(signal.SIGALRM, old_handler)
             logger.error(f"Error during step: {e}")
             # Return safe defaults on error
             return {}, 0.0, True, {"error": str(e), "available_actions": []}
