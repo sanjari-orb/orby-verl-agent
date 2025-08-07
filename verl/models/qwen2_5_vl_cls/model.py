@@ -152,7 +152,13 @@ class Qwen2_5_VLForTokenClassification(Qwen2_5_VLPreTrainedModel):
         logits_all_tokens = self.classifier(self.dropout(sequence_output))  # (bsz, seq_len, num_labels)
 
         # The critic model needs all token logits.
-        return outputs
+        return TokenClassifierOutput(
+            loss=None,
+            logits=logits_all_tokens,
+            hidden_states=outputs.hidden_states,
+            attentions=outputs.attentions,
+        )
+
     '''
         # Get the last non-padding token index.
         last_token_indices = attention_mask.long().sum(dim=1) - 1  # (bsz,)
