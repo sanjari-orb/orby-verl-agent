@@ -21,6 +21,8 @@ This trainer supports model-agonistic model initialization with huggingface
 import json
 import os
 import uuid
+import signal
+import time
 from collections import defaultdict
 from contextlib import contextmanager
 from copy import deepcopy
@@ -437,6 +439,12 @@ class RayPPOTrainer:
         self._env_config = config
         self._rng = np.random.default_rng(config.env.seed)
         
+        # Timeout tracking
+        self._consecutive_training_timeouts = 0
+        self._consecutive_validation_timeouts = 0
+        self._max_consecutive_timeouts = 3
+        self._timeout_seconds = 600  # 10 minutes
+        
         # if ref_in_actor is True, the reference policy will be actor without lora applied
         self.ref_in_actor = config.actor_rollout_ref.model.get('lora_rank', 0) > 0
 
@@ -667,12 +675,16 @@ class RayPPOTrainer:
             # Keep original environments if recreation fails
             pass
     
-    def _close_and_recreate_training_environments(self):
-        """Close current training environments and create new ones."""
+    def _close_and_recreate_training_environments(self, forced=False):
+        """Close current training environments and create new ones.
+        
+        Args:
+            forced (bool): If True, forcefully kill Ray workers without waiting for graceful shutdown.
+        """
         # Close existing training environments
         if self.envs is not None:
             try:
-                self.envs.close()
+                self.envs.envs.close(forced=forced)
             except Exception as e:
                 print(f"Warning: Error closing training environments: {e}")
         
@@ -693,12 +705,16 @@ class RayPPOTrainer:
             # Keep original environments if recreation fails
             pass
     
-    def _close_and_recreate_validation_environments(self):
-        """Close current validation environments and create new ones."""
+    def _close_and_recreate_validation_environments(self, forced=False):
+        """Close current validation environments and create new ones.
+        
+        Args:
+            forced (bool): If True, forcefully kill Ray workers without waiting for graceful shutdown.
+        """
         # Close existing validation environments
         if self.val_envs is not None:
             try:
-                self.val_envs.close()
+                self.val_envs.envs.close(forced=forced)
             except Exception as e:
                 print(f"Warning: Error closing validation environments: {e}")
         
@@ -718,6 +734,75 @@ class RayPPOTrainer:
             print(f"Error recreating validation environments: {e}")
             # Keep original environments if recreation fails
             pass
+    
+    def _multi_turn_loop_with_timeout(self, gen_batch, actor_rollout_wg, envs, is_train=True, timeout_type="training"):
+        """Execute multi_turn_loop with timeout protection and environment recreation."""
+        class TimeoutError(Exception):
+            pass
+        
+        def timeout_handler(signum, frame):
+            raise TimeoutError(f"Multi-turn loop timeout after {self._timeout_seconds} seconds")
+        
+        # Loop over max consecutive timeouts instead of using recursion
+        for attempt in range(self._max_consecutive_timeouts):
+            try:
+                # Set up signal handler for timeout
+                old_handler = signal.signal(signal.SIGALRM, timeout_handler)
+                signal.alarm(self._timeout_seconds)
+                
+                # Execute the multi_turn_loop
+                result = self.traj_collector.multi_turn_loop(
+                    gen_batch=gen_batch,
+                    actor_rollout_wg=actor_rollout_wg,
+                    envs=envs,
+                    is_train=is_train,
+                )
+                
+                # Cancel the alarm and restore handler
+                signal.alarm(0)
+                signal.signal(signal.SIGALRM, old_handler)
+                
+                # Reset consecutive timeout counter on success
+                if timeout_type == "training":
+                    self._consecutive_training_timeouts = 0
+                else:
+                    self._consecutive_validation_timeouts = 0
+                
+                return result
+                
+            except Exception as e:
+                # Somehow TimeoutError will cause another exception, catch them all here.
+                # Cancel alarm and restore handler
+                signal.alarm(0)
+                signal.signal(signal.SIGALRM, old_handler)
+                
+                print(f"Error during {timeout_type} multi-turn loop: {e}")
+                
+                # Increment consecutive timeout counter
+                if timeout_type == "training":
+                    self._consecutive_training_timeouts += 1
+                    consecutive_count = self._consecutive_training_timeouts
+                    print(f"Training multi-turn loop timeout #{consecutive_count} after {self._timeout_seconds}s")
+                    
+                    # Recreate training environments with forced close to kill hanging Ray workers
+                    self._close_and_recreate_training_environments(forced=True)
+                    
+                else:
+                    self._consecutive_validation_timeouts += 1
+                    consecutive_count = self._consecutive_validation_timeouts  
+                    print(f"Validation multi-turn loop timeout #{consecutive_count} after {self._timeout_seconds}s")
+                    
+                    # Recreate validation environments with forced close to kill hanging Ray workers
+                    self._close_and_recreate_validation_environments(forced=True)
+                
+                # Check if this was the last attempt
+                if attempt >= self._max_consecutive_timeouts - 1:
+                    error_msg = f"Exceeded maximum consecutive {timeout_type} timeouts ({self._max_consecutive_timeouts}). Crashing program."
+                    print(error_msg)
+                    raise RuntimeError(error_msg)
+                
+                # Print retry message for non-final attempts
+                print(f"Retrying {timeout_type} multi-turn loop with recreated environments... (attempt {attempt + 2}/{self._max_consecutive_timeouts})")
 
     def _dump_generations(self, inputs, outputs, scores, reward_extra_infos_dict, dump_path):
         """Dump rollout/validation samples as JSONL."""
@@ -822,11 +907,12 @@ class RayPPOTrainer:
             # test_output_gen_batch = unpad_dataproto(test_output_gen_batch_padded, pad_size=pad_size)
 
             ################ agent-environment loop ###############
-            test_output_gen_batch = self.traj_collector.multi_turn_loop(
+            test_output_gen_batch = self._multi_turn_loop_with_timeout(
                 gen_batch=test_gen_batch,
                 actor_rollout_wg=self.actor_rollout_wg,
                 envs=self.val_envs,
                 is_train=False,
+                timeout_type="validation"
             )
 
             # Close and recreate validation environments after validation multiturn rollout
@@ -1137,11 +1223,12 @@ class RayPPOTrainer:
                         #     self.async_rollout_manager.sleep()
 
                         ################ agent-environment loop ###############
-                        gen_batch_output = self.traj_collector.multi_turn_loop(
+                        gen_batch_output = self._multi_turn_loop_with_timeout(
                             gen_batch=gen_batch,
                             actor_rollout_wg=self.actor_rollout_wg,
                             envs=self.envs,
                             is_train=True,
+                            timeout_type="training"
                         )
                         
                         # Close and recreate training environments after training multiturn rollout

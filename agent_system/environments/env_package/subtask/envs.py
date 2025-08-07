@@ -290,7 +290,6 @@ class SubtaskWorker:
         self.server_handler = None
         self.current_env_name = None
         self._rng = np.random.RandomState(seed)
-        self.is_bad_worker = False
 
         # Default viewport configuration
         self.viewport_config = {
@@ -386,64 +385,30 @@ class SubtaskWorker:
         return obs, info
 
     def step(self, action: str) -> Tuple[Any, float, bool, Dict[str, Any]]:
-        """Execute a step in the environment with timeout protection."""
+        """Execute a step in the environment."""
         if self.env is None:
             raise RuntimeError("Environment not initialized. Call reset() first.")
         
-        if self.is_bad_worker:
-            # Return dummy values for bad workers
-            dummy_obs = {"screenshot": None, "goal": ""}
-            return dummy_obs, 0.0, True, {"bad_worker": True, "available_actions": []}
+        obs, reward, terminated, truncated, info = self.env.step(action)
 
-        def timeout_handler(signum, frame):
-            raise TimeoutError("Step timeout after 60 seconds")
+        done = terminated or truncated
 
-        try:
-            # Set up signal handler for timeout
-            old_handler = signal.signal(signal.SIGALRM, timeout_handler)
-            signal.alarm(60)  # 60 second timeout
-            
-            obs, reward, terminated, truncated, info = self.env.step(action)
-            
-            # Cancel the alarm
-            signal.alarm(0)
-            signal.signal(signal.SIGALRM, old_handler)
-            
-            done = terminated or truncated
+        # Process info
+        info = dict(info or {})
+        info["available_actions"] = self._get_available_actions()
+        info["terminated"] = terminated
+        info["truncated"] = truncated
+        
+        # Normalize reward - subtask environments typically return 0 or 1
+        if reward > 0:
+            info["won"] = True
+            reward = 10.0  # Scale up for consistency with other envs
+        else:
+            info["won"] = False
+            reward = 0.0
 
-            # Process info
-            info = dict(info or {})
-            info["available_actions"] = self._get_available_actions()
-            info["terminated"] = terminated
-            info["truncated"] = truncated
-
-            # Normalize reward - subtask environments typically return 0 or 1
-            if reward > 0:
-                info["won"] = True
-                reward = 10.0  # Scale up for consistency with other envs
-            else:
-                info["won"] = False
-                reward = 0.0
-
-            # Return raw observation
-            return obs, reward, done, info
-
-        except TimeoutError:
-            logger.error(f"Step timeout after 60 seconds, marking worker as bad")
-            self.is_bad_worker = True
-            # Cancel alarm and restore handler in case of timeout
-            signal.alarm(0)
-            signal.signal(signal.SIGALRM, old_handler)
-            # Return dummy values
-            dummy_obs = {"screenshot": None, "goal": ""}
-            return dummy_obs, 0.0, True, {"timeout": True, "bad_worker": True, "available_actions": []}
-        except Exception as e:
-            # Cancel alarm and restore handler in case of other exceptions
-            signal.alarm(0)
-            signal.signal(signal.SIGALRM, old_handler)
-            logger.error(f"Error during step: {e}")
-            # Return safe defaults on error
-            return {}, 0.0, True, {"error": str(e), "available_actions": []}
+        # Return raw observation
+        return obs, reward, done, info
 
     def _get_available_actions(self) -> List[str]:
         """Get available actions for the current state."""
@@ -730,23 +695,47 @@ class SubtaskMultiProcessEnv(gym.Env):
         ]
         return [common_actions] * self.num_processes
 
-    def close(self):
-        """Close all workers and clean up resources."""
+    def close(self, forced=False):
+        """Close all workers and clean up resources.
+        
+        Args:
+            forced (bool): If True, directly kill Ray workers without waiting for graceful shutdown.
+        """
         if getattr(self, "_closed", False):
             return
 
-        # Close all workers
-        close_futures = []
-        for worker in self._workers:
-            future = worker.close.remote()
-            close_futures.append(future)
+        if forced:
+            # Forced close: directly kill all Ray actors without waiting
+            logger.info("Forced close: directly killing all Ray workers")
+            for worker in self._workers:
+                try:
+                    ray.kill(worker)
+                except Exception as e:
+                    logger.warning(f"Error killing Ray worker: {e}")
+        else:
+            # Graceful close: wait for workers to close properly
+            close_futures = []
+            for worker in self._workers:
+                future = worker.close.remote()
+                close_futures.append(future)
 
-        # Wait for all workers to close
-        ray.get(close_futures)
-
-        # Kill all Ray actors
-        for worker in self._workers:
-            ray.kill(worker)
+            try:
+                # Wait for all workers to close with a timeout
+                ray.get(close_futures, timeout=30.0)
+            except Exception as e:
+                logger.warning(f"Error during graceful close, killing workers: {e}")
+                for worker in self._workers:
+                    try:
+                        ray.kill(worker)
+                    except Exception as e:
+                        logger.warning(f"Error killing Ray worker: {e}")
+            else:
+                # Graceful close successful, still kill actors to ensure cleanup
+                for worker in self._workers:
+                    try:
+                        ray.kill(worker)
+                    except Exception as e:
+                        logger.warning(f"Error killing Ray worker after graceful close: {e}")
 
         self._closed = True
 
