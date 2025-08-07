@@ -7,9 +7,6 @@ train_data_size=8
 val_data_size=16
 group_size=2
 
-# Environment-specific configuration
-# export PYTHONPATH="/repo/digital-agent:/repo/verl-agent:$PYTHONPATH"
-
 # We only use data preparation to indicate the modality and the data size.
 python3 -m examples.data_preprocess.prepare \
     --mode 'text' \

@@ -834,6 +834,13 @@ class CriticWorker(Worker):
             assert self.config.ppo_mini_batch_size // self.config.ppo_micro_batch_size_per_gpu > 0, f"normalized ppo_mini_batch_size {self.config.ppo_mini_batch_size} should be larger than ppo_micro_batch_size_per_gpu {self.config.ppo_micro_batch_size_per_gpu}"
         self._is_lora = self.config.model.get('lora_rank', 0) > 0
 
+        # Register qwen2.5-vl model with value head for the critic model.
+        from verl.models.qwen2_5_vl_cls.model import Qwen2_5_VLForTokenClassification
+        from transformers import Qwen2_5_VLConfig, AutoModelForTokenClassification
+        AutoModelForTokenClassification.register(
+            config_class=Qwen2_5_VLConfig,
+            model_class=Qwen2_5_VLForTokenClassification)
+        
     def _build_critic_model_optimizer(self, config):
         # the following line is necessary
         from torch import optim
