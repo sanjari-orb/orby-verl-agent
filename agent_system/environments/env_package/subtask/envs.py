@@ -735,10 +735,10 @@ class SubtaskMultiProcessEnv(gym.Env):
 
         if not self.is_train:
             # Use all for eval, each time a batch will be sampled
-            self.env_indices = list(range(len(self.available_envs)))[:8]
+            self.env_indices = list(range(len(self.available_envs)))
         else:
             # Use all available environments for training
-            self.env_indices = list(range(len(self.available_envs)))[:8]
+            self.env_indices = list(range(len(self.available_envs)))
 
         logger.info(
             f"SubtaskMultiProcessEnv initialized with {len(self.env_indices)} environments"
@@ -759,8 +759,7 @@ class SubtaskMultiProcessEnv(gym.Env):
         # Select random environments for each worker group
         selected_envs = []
         for i in range(self.env_num):
-            #env_idx = self._rng.choice(self.env_indices)
-            env_idx = i
+            env_idx = self._rng.choice(self.env_indices)
             env_name = self.available_envs[env_idx]
             # Repeat for group_n workers
             selected_envs.extend([env_name] * self.group_n)
