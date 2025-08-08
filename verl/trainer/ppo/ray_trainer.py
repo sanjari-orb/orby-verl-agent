@@ -735,7 +735,7 @@ class RayPPOTrainer:
             # Keep original environments if recreation fails
             pass
     
-    def _multi_turn_loop_with_timeout(self, gen_batch, actor_rollout_wg, envs, is_train=True, timeout_type="training"):
+    def _multi_turn_loop_with_timeout(self, gen_batch, actor_rollout_wg, is_train=True):
         """Execute multi_turn_loop with timeout protection and environment recreation."""
         class TimeoutError(Exception):
             pass
@@ -746,6 +746,9 @@ class RayPPOTrainer:
         # Loop over max consecutive timeouts instead of using recursion
         for attempt in range(self._max_consecutive_timeouts):
             try:
+                # Select environments based on is_train
+                envs = self.envs if is_train else self.val_envs
+
                 # Set up signal handler for timeout
                 old_handler = signal.signal(signal.SIGALRM, timeout_handler)
                 signal.alarm(self._timeout_seconds)
@@ -763,7 +766,7 @@ class RayPPOTrainer:
                 signal.signal(signal.SIGALRM, old_handler)
                 
                 # Reset consecutive timeout counter on success
-                if timeout_type == "training":
+                if is_train:
                     self._consecutive_training_timeouts = 0
                 else:
                     self._consecutive_validation_timeouts = 0
@@ -776,10 +779,11 @@ class RayPPOTrainer:
                 signal.alarm(0)
                 signal.signal(signal.SIGALRM, old_handler)
                 
+                timeout_type = "training" if is_train else "validation"
                 print(f"Error during {timeout_type} multi-turn loop: {e}")
                 
                 # Increment consecutive timeout counter
-                if timeout_type == "training":
+                if is_train:
                     self._consecutive_training_timeouts += 1
                     consecutive_count = self._consecutive_training_timeouts
                     print(f"Training multi-turn loop timeout #{consecutive_count} after {self._timeout_seconds}s")
@@ -910,9 +914,7 @@ class RayPPOTrainer:
             test_output_gen_batch = self._multi_turn_loop_with_timeout(
                 gen_batch=test_gen_batch,
                 actor_rollout_wg=self.actor_rollout_wg,
-                envs=self.val_envs,
-                is_train=False,
-                timeout_type="validation"
+                is_train=False
             )
 
             # Close and recreate validation environments after validation multiturn rollout
@@ -1226,9 +1228,7 @@ class RayPPOTrainer:
                         gen_batch_output = self._multi_turn_loop_with_timeout(
                             gen_batch=gen_batch,
                             actor_rollout_wg=self.actor_rollout_wg,
-                            envs=self.envs,
-                            is_train=True,
-                            timeout_type="training"
+                            is_train=True
                         )
                         
                         # Close and recreate training environments after training multiturn rollout
