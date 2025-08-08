@@ -24,6 +24,10 @@ import socket
 import time
 import logging
 import signal
+import multiprocessing
+import queue
+import psutil
+import os
 from typing import List, Dict, Any, Optional, Tuple
 
 logger = logging.getLogger(__name__)
@@ -274,9 +278,92 @@ class SubtaskPromptBuilder:
         return processed_messages
 
 
-@ray.remote(num_cpus=1)
-class SubtaskWorker:
-    """Ray remote actor for subtask environments."""
+def _kill_process_tree(pid):
+    """Kill a process and all its children recursively."""
+    try:
+        parent = psutil.Process(pid)
+        children = parent.children(recursive=True)
+        
+        # Kill children first
+        for child in children:
+            try:
+                child.kill()
+            except psutil.NoSuchProcess:
+                pass
+        
+        # Kill parent
+        try:
+            parent.kill()
+        except psutil.NoSuchProcess:
+            pass
+            
+        # Wait for processes to terminate
+        gone, alive = psutil.wait_procs(children + [parent], timeout=3)
+        
+        # Force kill any remaining processes
+        for proc in alive:
+            try:
+                proc.kill()
+            except psutil.NoSuchProcess:
+                pass
+                
+    except psutil.NoSuchProcess:
+        pass  # Process already dead
+    except Exception as e:
+        logger.warning(f"Error killing process tree {pid}: {e}")
+
+
+def _subtask_worker_process(seed: int, env_kwargs: Dict[str, Any], input_queue, output_queue):
+    """Worker process that runs the actual SubtaskWorker."""
+    try:
+        # Create the actual worker instance in this process
+        worker = _SubtaskWorkerImpl(seed, env_kwargs)
+        
+        while True:
+            try:
+                # Get command from input queue
+                command = input_queue.get(timeout=1.0)
+                
+                if command is None:  # Shutdown signal
+                    break
+                    
+                method_name, args, kwargs = command
+                
+                # Execute the method
+                if method_name == 'reset':
+                    result = worker.reset(*args, **kwargs)
+                elif method_name == 'step':
+                    result = worker.step(*args, **kwargs)
+                elif method_name == 'close':
+                    worker.close()
+                    result = None
+                else:
+                    raise ValueError(f"Unknown method: {method_name}")
+                
+                # Send result back
+                output_queue.put(('success', result))
+                
+                if method_name == 'close':
+                    break
+                    
+            except queue.Empty:
+                continue  # Check for new commands
+            except Exception as e:
+                # Send error back
+                output_queue.put(('error', e))
+                
+    except Exception as e:
+        logger.error(f"Worker process failed to start: {e}")
+        output_queue.put(('error', e))
+    finally:
+        try:
+            worker.close()
+        except:
+            pass
+
+
+class _SubtaskWorkerImpl:
+    """Internal implementation of SubtaskWorker that runs in a separate process."""
 
     def __init__(self, seed: int, env_kwargs: Dict[str, Any]):
         if not DIGITAL_AGENT_AVAILABLE:
@@ -385,12 +472,20 @@ class SubtaskWorker:
         return obs, info
 
     def step(self, action: str) -> Tuple[Any, float, bool, Dict[str, Any]]:
-        """Execute a step in the environment."""
+        """Execute a step in the environment without timeout (timeout handled at process level)."""
         if self.env is None:
             raise RuntimeError("Environment not initialized. Call reset() first.")
         
-        obs, reward, terminated, truncated, info = self.env.step(action)
-
+        try:
+            # Execute env.step() - timeout is handled at the process level
+            obs, reward, terminated, truncated, info = self.env.step(action)
+            
+        except Exception as e:
+            logger.error(f"Error during environment step: {e}")
+            # Clean up environment since it's likely in a bad state
+            self._cleanup_current_env()
+            raise
+        
         done = terminated or truncated
 
         # Process info
@@ -432,13 +527,6 @@ class SubtaskWorker:
 
     def _cleanup_current_env(self):
         """Clean up current environment and server handler."""
-        if self.env:
-            try:
-                self.env.close()
-            except Exception as e:
-                logger.warning(f"Error env.close(): {e}")
-            self.env = None
-
         if self.server_handler:
             try:
                 self.server_handler.cleanup()
@@ -447,11 +535,140 @@ class SubtaskWorker:
 
             self.server_handler = None
 
+        if self.env:
+            try:
+                self.env.close()
+            except Exception as e:
+                logger.warning(f"Error env.close(): {e}")
+            self.env = None
+
         self.current_env_name = None
 
     def close(self):
         """Close the worker and clean up resources."""
         self._cleanup_current_env()
+
+
+@ray.remote(num_cpus=1)
+class SubtaskWorker:
+    """Ray remote actor for subtask environments with process-based timeout handling."""
+
+    def __init__(self, seed: int, env_kwargs: Dict[str, Any]):
+        self.seed = seed
+        self.env_kwargs = env_kwargs
+        self.process = None
+        self.input_queue = None
+        self.output_queue = None
+        self.timeout_seconds = env_kwargs.get("timeout_seconds", 60)  # Default 1 minute timeout
+        
+    def _start_worker_process(self):
+        """Start the worker process with input/output queues."""
+        if self.process is not None and self.process.is_alive():
+            return  # Process already running
+            
+        # Create multiprocessing queues
+        self.input_queue = multiprocessing.Queue()
+        self.output_queue = multiprocessing.Queue()
+        
+        # Start the worker process
+        self.process = multiprocessing.Process(
+            target=_subtask_worker_process,
+            args=(self.seed, self.env_kwargs, self.input_queue, self.output_queue)
+        )
+        self.process.start()
+        
+    def _call_worker_method(self, method_name: str, *args, **kwargs):
+        """Call a method on the worker process with timeout handling."""
+        self._start_worker_process()
+        
+        try:
+            # Send command to worker process
+            self.input_queue.put((method_name, args, kwargs))
+            
+            # Wait for result with timeout
+            try:
+                status, result = self.output_queue.get(timeout=self.timeout_seconds)
+                
+                if status == 'error':
+                    # If it's an exception, re-raise it
+                    if isinstance(result, Exception):
+                        raise result
+                    else:
+                        raise RuntimeError(f"Worker process error: {result}")
+                        
+                return result
+                
+            except queue.Empty:
+                # Timeout occurred - kill the process and all its children
+                logger.warning(f"Worker process timed out after {self.timeout_seconds} seconds for method {method_name}")
+                self._kill_worker_process()
+                raise RuntimeError(f"Worker process timed out after {self.timeout_seconds} seconds")
+                
+        except Exception as e:
+            # Kill process on any error to ensure clean state
+            self._kill_worker_process()
+            raise
+    
+    def _kill_worker_process(self):
+        """Kill the worker process and all its children."""
+        if self.process is not None:
+            try:
+                if self.process.is_alive():
+                    # Kill the process tree (including all subprocesses)
+                    _kill_process_tree(self.process.pid)
+                    
+                    # Wait briefly for process to die
+                    self.process.join(timeout=3.0)
+                    
+                    # Force terminate if still alive
+                    if self.process.is_alive():
+                        self.process.terminate()
+                        self.process.join(timeout=2.0)
+                    
+                    # Force kill if still alive
+                    if self.process.is_alive():
+                        self.process.kill()
+                        self.process.join()
+                        
+            except Exception as e:
+                logger.warning(f"Error killing worker process: {e}")
+            finally:
+                self.process = None
+                
+        # Close queues
+        if self.input_queue is not None:
+            try:
+                self.input_queue.close()
+            except:
+                pass
+            self.input_queue = None
+            
+        if self.output_queue is not None:
+            try:
+                self.output_queue.close()
+            except:
+                pass
+            self.output_queue = None
+
+    def reset(self, env_name: str) -> Tuple[Any, Dict[str, Any]]:
+        """Reset the environment with a specific subtask environment."""
+        return self._call_worker_method('reset', env_name)
+
+    def step(self, action: str) -> Tuple[Any, float, bool, Dict[str, Any]]:
+        """Execute a step in the environment with timeout protection."""
+        return self._call_worker_method('step', action)
+
+    def close(self):
+        """Close the worker and clean up resources."""
+        try:
+            # Try to close gracefully first
+            if self.process is not None and self.process.is_alive():
+                self._call_worker_method('close')
+        except:
+            pass  # Ignore errors during graceful close
+        finally:
+            # Always kill the process to ensure cleanup
+            self._kill_worker_process()
 
 
 class SubtaskMultiProcessEnv(gym.Env):
@@ -518,10 +735,10 @@ class SubtaskMultiProcessEnv(gym.Env):
 
         if not self.is_train:
             # Use all for eval, each time a batch will be sampled
-            self.env_indices = list(range(len(self.available_envs)))
+            self.env_indices = list(range(len(self.available_envs)))[:8]
         else:
             # Use all available environments for training
-            self.env_indices = list(range(len(self.available_envs)))
+            self.env_indices = list(range(len(self.available_envs)))[:8]
 
         logger.info(
             f"SubtaskMultiProcessEnv initialized with {len(self.env_indices)} environments"
@@ -542,7 +759,8 @@ class SubtaskMultiProcessEnv(gym.Env):
         # Select random environments for each worker group
         selected_envs = []
         for i in range(self.env_num):
-            env_idx = self._rng.choice(self.env_indices)
+            #env_idx = self._rng.choice(self.env_indices)
+            env_idx = i
             env_name = self.available_envs[env_idx]
             # Repeat for group_n workers
             selected_envs.extend([env_name] * self.group_n)
@@ -684,21 +902,6 @@ class SubtaskMultiProcessEnv(gym.Env):
         for i, prompt_builder in enumerate(self.prompt_builders):
             goal = goals[i] if goals is not None else None
             prompt_builder.reset(goal=goal)
-
-    def get_admissible_commands(self) -> List[List[str]]:
-        """Get admissible commands for all environments."""
-        # For subtask environments, return the common action set for all workers
-        common_actions = [
-            "click",
-            "type",
-            "scroll",
-            "key_press",
-            "hover",
-            "drag_and_drop",
-            "wait",
-            "complete",
-        ]
-        return [common_actions] * self.num_processes
 
     def close(self, forced=False):
         """Close all workers and clean up resources.

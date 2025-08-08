@@ -21,7 +21,6 @@ This trainer supports model-agonistic model initialization with huggingface
 import json
 import os
 import uuid
-import signal
 import time
 from collections import defaultdict
 from contextlib import contextmanager
@@ -710,72 +709,61 @@ class RayPPOTrainer:
             pass
     
     def _multi_turn_loop_with_timeout(self, gen_batch, actor_rollout_wg, is_train=True):
-        """Execute multi_turn_loop with timeout protection and environment recreation."""
-        class TimeoutError(Exception):
-            pass
-        
-        def timeout_handler(signum, frame):
-            raise TimeoutError(f"Multi-turn loop timeout after {self._timeout_seconds} seconds")
-        
+        """Execute multi_turn_loop with timeout protection and environment recreation."""        
         # Loop over max consecutive timeouts instead of using recursion
         for attempt in range(self._max_consecutive_timeouts):
             try:
-                # Select environments based on is_train
                 envs = self.envs if is_train else self.val_envs
-
-                # Set up signal handler for timeout
-                old_handler = signal.signal(signal.SIGALRM, timeout_handler)
-                signal.alarm(self._timeout_seconds)
                 
-                # Execute the multi_turn_loop
+                # Execute multi-turn loop with timeout protection
                 result = self.traj_collector.multi_turn_loop(
                     gen_batch=gen_batch,
                     actor_rollout_wg=actor_rollout_wg,
                     envs=envs,
                     is_train=is_train,
                 )
-                
-                # Cancel the alarm and restore handler
-                signal.alarm(0)
-                signal.signal(signal.SIGALRM, old_handler)
-                
+                    
                 # Reset consecutive timeout counter on success
                 if is_train:
                     self._consecutive_training_timeouts = 0
                 else:
                     self._consecutive_validation_timeouts = 0
-                
+                    
                 return result
                 
-            except Exception as e:
-                # Somehow TimeoutError will cause another exception, catch them all here.
-                # Cancel alarm and restore handler
-                signal.alarm(0)
-                signal.signal(signal.SIGALRM, old_handler)
-                
+            except (TimeoutError, Exception) as e:
                 timeout_type = "training" if is_train else "validation"
-                print(f"Error during {timeout_type} multi-turn loop: {e}")
+                
+                # Check if it's a timeout error from SubtaskWorker
+                is_timeout = isinstance(e, TimeoutError) or "timeout" in str(e).lower()
+                
+                if is_timeout:
+                    print(f"Timeout during {timeout_type} multi-turn loop: {e}")
+                else:
+                    print(f"Error during {timeout_type} multi-turn loop: {e}")
                 
                 # Increment consecutive timeout counter
                 if is_train:
                     self._consecutive_training_timeouts += 1
                     consecutive_count = self._consecutive_training_timeouts
-                    print(f"Training multi-turn loop timeout #{consecutive_count} after {self._timeout_seconds}s")
-                    
-                    # Recreate training environments with forced close to kill hanging Ray workers
-                    self._close_and_recreate_training_environments(forced=True)
-                    
+                    print(f"Training multi-turn loop error #{consecutive_count}: {e}")
                 else:
                     self._consecutive_validation_timeouts += 1
                     consecutive_count = self._consecutive_validation_timeouts  
-                    print(f"Validation multi-turn loop timeout #{consecutive_count} after {self._timeout_seconds}s")
-                    
-                    # Recreate validation environments with forced close to kill hanging Ray workers
-                    self._close_and_recreate_validation_environments(forced=True)
+                    print(f"Validation multi-turn loop error #{consecutive_count}: {e}")
+                
+                # Recreate environments after timeout/error
+                try:
+                    if is_train:
+                        self._close_and_recreate_training_environments(forced=True)
+                    else:
+                        self._close_and_recreate_validation_environments(forced=True)
+                except Exception as recreate_error:
+                    print(f"Warning: Error recreating {timeout_type} environments: {recreate_error}")
                 
                 # Check if this was the last attempt
                 if attempt >= self._max_consecutive_timeouts - 1:
-                    error_msg = f"Exceeded maximum consecutive {timeout_type} timeouts ({self._max_consecutive_timeouts}). Crashing program."
+                    error_msg = f"Exceeded maximum consecutive {timeout_type} errors ({self._max_consecutive_timeouts}). Crashing program."
                     print(error_msg)
                     raise RuntimeError(error_msg)
                 
@@ -892,7 +880,7 @@ class RayPPOTrainer:
             )
 
             # Close and recreate validation environments after validation multiturn rollout
-            self._close_and_recreate_validation_environments()
+            #self._close_and_recreate_validation_environments()
 
             print('validation generation end')
             del test_batch
@@ -1206,7 +1194,7 @@ class RayPPOTrainer:
                         )
                         
                         # Close and recreate training environments after training multiturn rollout
-                        self._close_and_recreate_training_environments()
+                        #self._close_and_recreate_training_environments()
                         
                     if self.config.algorithm.adv_estimator == AdvantageEstimator.REMAX:
                         with _timer("gen_max", timing_raw):
