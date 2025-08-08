@@ -402,8 +402,13 @@ class SubtaskWorker:
         # Normalize reward - subtask environments typically return 0 or 1
         if reward > 0:
             info["won"] = True
-            reward = 10.0  # Scale up for consistency with other envs
+            reward = 1.0  # Scale up for consistency with other envs
+        elif done:
+            # RM ends task early and got 0 reward
+            info["won"] = False
+            reward = -1.0
         else:
+            # Task still ongoing.
             info["won"] = False
             reward = 0.0
 

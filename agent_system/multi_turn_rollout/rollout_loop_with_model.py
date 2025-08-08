@@ -456,10 +456,6 @@ class TrajectoryCollectorWithModel:
 
             # Create reward tensor, only assign rewards for active environments
             episode_rewards += torch_to_numpy(rewards) * torch_to_numpy(active_masks)
-            print("On-policy rollouts step", _step)
-            print("Step rewards", rewards)
-            print("Trajectory rewards", episode_rewards)
-            print("Done", dones)
 
             assert (
                 len(rewards) == batch_size
@@ -523,6 +519,14 @@ class TrajectoryCollectorWithModel:
 
             # Update observations for next step
             obs = next_obs
+
+            print("On-policy rollouts step", _step)
+            print("Step rewards", rewards)
+            print("Trajectory rewards", episode_rewards)
+            print('Episode length', episode_lengths)
+            print("Env done", dones)
+            print("RM done", reward_model_dones)
+            print("Either done", dones)
 
             # Break if all environments are done
             if is_done.all():
