@@ -879,9 +879,6 @@ class RayPPOTrainer:
                 is_train=False
             )
 
-            # Close and recreate validation environments after validation multiturn rollout
-            #self._close_and_recreate_validation_environments()
-
             print('validation generation end')
             del test_batch
             test_batch = test_output_gen_batch
@@ -1192,9 +1189,6 @@ class RayPPOTrainer:
                             actor_rollout_wg=self.actor_rollout_wg,
                             is_train=True
                         )
-                        
-                        # Close and recreate training environments after training multiturn rollout
-                        #self._close_and_recreate_training_environments()
                         
                     if self.config.algorithm.adv_estimator == AdvantageEstimator.REMAX:
                         with _timer("gen_max", timing_raw):
