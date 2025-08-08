@@ -729,15 +729,19 @@ class SubtaskMultiProcessEnv(gym.Env):
             self.prompt_builders.append(prompt_builder)
 
         # Define available subtask environments
-        self.available_envs = [
-            f"browsergym/subtaskbench.online.{i}" for i in range(239) if i != 189
-        ]
 
-        if not self.is_train:
-            # Use all for eval, each time a batch will be sampled
+
+        if self.is_train:
+            # Use all available environments for training
+            self.available_envs = [
+                f"browsergym/subtaskbench.online_train.{i}" for i in range(1443)
+            ]
             self.env_indices = list(range(len(self.available_envs)))
         else:
-            # Use all available environments for training
+            # Use all for eval, each time a batch will be sampled
+            self.available_envs = [
+                f"browsergym/subtaskbench.online.{i}" for i in range(239) if i != 189
+            ]
             self.env_indices = list(range(len(self.available_envs)))
 
         logger.info(
@@ -908,6 +912,7 @@ class SubtaskMultiProcessEnv(gym.Env):
         Args:
             forced (bool): If True, directly kill Ray workers without waiting for graceful shutdown.
         """
+        forced = False
         if forced:
             # Forced close: directly kill all Ray actors without waiting
             logger.info("Forced close: directly killing all Ray workers")

@@ -2,16 +2,19 @@
 set -x
 ENGINE=${1:-vllm}
 
+# Kill all chrome processes
+pkill chrome
+
 # Environment and training parameters
 train_data_size=8
-val_data_size=16
+val_data_size=8
 group_size=1
 
 # We only use data preparation to indicate the modality and the data size.
 python3 -m examples.data_preprocess.prepare \
     --mode 'text' \
-    --train_data_size 239 \
-    --val_data_size 16
+    --train_data_size 1443 \
+    --val_data_size 40
 
 python3 -m verl.trainer.main_ppo \
     algorithm.adv_estimator=gae \
@@ -24,7 +27,7 @@ python3 -m verl.trainer.main_ppo \
     data.filter_overlong_prompts=True \
     data.truncation='error' \
     data.return_raw_chat=True \
-    actor_rollout_ref.model.path=Qwen/Qwen2.5-VL-7B-Instruct \
+    actor_rollout_ref.model.path=/checkpoints/exp_10 \
     actor_rollout_ref.actor.optim.lr=5e-7 \
     actor_rollout_ref.model.use_remove_padding=False \
     actor_rollout_ref.actor.ppo_mini_batch_size=8 \
@@ -41,9 +44,9 @@ python3 -m verl.trainer.main_ppo \
     actor_rollout_ref.rollout.name=$ENGINE \
     actor_rollout_ref.rollout.gpu_memory_utilization=0.8 \
     actor_rollout_ref.rollout.enable_chunked_prefill=False \
-    actor_rollout_ref.rollout.enforce_eager=True \
-    actor_rollout_ref.rollout.free_cache_engine=True \
-    actor_rollout_ref.rollout.val_kwargs.temperature=0.6 \
+    actor_rollout_ref.rollout.enforce_eager=False \
+    actor_rollout_ref.rollout.free_cache_engine=False \
+    actor_rollout_ref.rollout.val_kwargs.temperature=0.1 \
     actor_rollout_ref.rollout.val_kwargs.do_sample=True \
     actor_rollout_ref.ref.log_prob_micro_batch_size_per_gpu=1 \
     actor_rollout_ref.ref.fsdp_config.param_offload=True \
@@ -51,7 +54,7 @@ python3 -m verl.trainer.main_ppo \
     actor_rollout_ref.actor.invalid_action_penalty_coef=0.15 \
     critic.optim.lr=1e-5 \
     critic.model.use_remove_padding=False \
-    critic.model.path=Qwen/Qwen2.5-VL-7B-Instruct \
+    critic.model.path=/checkpoints/exp_10 \
     critic.model.enable_gradient_checkpointing=True \
     critic.ppo_micro_batch_size_per_gpu=1 \
     critic.model.fsdp_config.param_offload=True \
@@ -72,7 +75,7 @@ python3 -m verl.trainer.main_ppo \
     trainer.experiment_name='ppo_subtask' \
     trainer.n_gpus_per_node=8 \
     trainer.nnodes=1 \
-    trainer.save_freq=10 \
-    trainer.test_freq=10 \
+    trainer.save_freq=20 \
+    trainer.test_freq=1 \
     trainer.total_epochs=5 \
     trainer.val_before_train=True $@

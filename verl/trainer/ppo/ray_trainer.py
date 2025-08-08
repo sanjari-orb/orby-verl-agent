@@ -713,6 +713,15 @@ class RayPPOTrainer:
         # Loop over max consecutive timeouts instead of using recursion
         for attempt in range(self._max_consecutive_timeouts):
             try:
+                # Recreate environments after timeout/error
+                try:
+                    if is_train:
+                        self._close_and_recreate_training_environments(forced=True)
+                    else:
+                        self._close_and_recreate_validation_environments(forced=True)
+                except Exception as recreate_error:
+                    print(f"Warning: Error recreating {timeout_type} environments: {recreate_error}")
+
                 envs = self.envs if is_train else self.val_envs
                 
                 # Execute multi-turn loop with timeout protection
@@ -751,16 +760,7 @@ class RayPPOTrainer:
                     self._consecutive_validation_timeouts += 1
                     consecutive_count = self._consecutive_validation_timeouts  
                     print(f"Validation multi-turn loop error #{consecutive_count}: {e}")
-                
-                # Recreate environments after timeout/error
-                try:
-                    if is_train:
-                        self._close_and_recreate_training_environments(forced=True)
-                    else:
-                        self._close_and_recreate_validation_environments(forced=True)
-                except Exception as recreate_error:
-                    print(f"Warning: Error recreating {timeout_type} environments: {recreate_error}")
-                
+                                
                 # Check if this was the last attempt
                 if attempt >= self._max_consecutive_timeouts - 1:
                     error_msg = f"Exceeded maximum consecutive {timeout_type} errors ({self._max_consecutive_timeouts}). Crashing program."
