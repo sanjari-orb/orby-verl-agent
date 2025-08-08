@@ -451,11 +451,6 @@ class TrajectoryCollectorWithModel:
                 # dones is numpy, delete a dimension
                 dones = dones.squeeze(1)
 
-            # Check for bad workers and mark their trajectories to be skipped
-            bad_worker_mask = np.array([info.get("bad_worker", False) for info in infos])
-            if bad_worker_mask.any():
-                logger.warning(f"Found {bad_worker_mask.sum()} bad workers, marking their trajectories for removal")
-
             # Determine action validity (will be set per batch below)
             action_validity = np.array([a is not None for a in actions])
 
@@ -509,7 +504,7 @@ class TrajectoryCollectorWithModel:
             for i in range(batch_size):
                 # Only add to trajectory and update lengths if environment is still active
                 # and the worker is not marked as bad
-                if active_masks[i] and not bad_worker_mask[i]:
+                if active_masks[i]:
                     # Always add reward model step
                     total_batch_list[i].append(rm_batch_list[i])
                     episode_lengths[i] += 1
@@ -520,9 +515,6 @@ class TrajectoryCollectorWithModel:
                         total_batch_list[i].append(executor_batch_list[i])
                         episode_lengths[i] += 1
                         total_infos[i].append(infos[i])
-                elif bad_worker_mask[i]:
-                    # For bad workers, set episode length to 0 to exclude trajectory
-                    episode_lengths[i] = 0
 
             # Update done states - mark environments as done if reward model said should_end
             reward_model_dones = np.array(should_end_batch, dtype=bool)

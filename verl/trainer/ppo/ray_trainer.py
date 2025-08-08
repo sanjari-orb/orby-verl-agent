@@ -649,32 +649,6 @@ class RayPPOTrainer:
         except Exception as e:
             print(f"Warning: Could not set total_training_steps in config. Structure missing? Error: {e}")
 
-    def _close_and_recreate_environments(self):
-        """Close current environments and create new ones."""
-        # Close existing environments
-        if self.envs is not None:
-            try:
-                self.envs.close()
-            except Exception as e:
-                print(f"Warning: Error closing training environments: {e}")
-        
-        if self.val_envs is not None:
-            try:
-                self.val_envs.close()
-            except Exception as e:
-                print(f"Warning: Error closing validation environments: {e}")
-        
-        # Recreate environments
-        try:
-            from agent_system.environments import make_envs
-            self._env_config.env.seed = self._rng.integers(1000)
-            self.envs, self.val_envs = make_envs(self._env_config)
-            print("Successfully recreated environments after multiturn rollout")
-        except Exception as e:
-            print(f"Error recreating environments: {e}")
-            # Keep original environments if recreation fails
-            pass
-    
     def _close_and_recreate_training_environments(self, forced=False):
         """Close current training environments and create new ones.
         

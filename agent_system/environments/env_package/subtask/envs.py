@@ -701,9 +701,6 @@ class SubtaskMultiProcessEnv(gym.Env):
         Args:
             forced (bool): If True, directly kill Ray workers without waiting for graceful shutdown.
         """
-        if getattr(self, "_closed", False):
-            return
-
         if forced:
             # Forced close: directly kill all Ray actors without waiting
             logger.info("Forced close: directly killing all Ray workers")
@@ -736,11 +733,6 @@ class SubtaskMultiProcessEnv(gym.Env):
                         ray.kill(worker)
                     except Exception as e:
                         logger.warning(f"Error killing Ray worker after graceful close: {e}")
-
-        self._closed = True
-
-    def __del__(self):
-        self.close()
 
 
 def build_subtask_envs(
