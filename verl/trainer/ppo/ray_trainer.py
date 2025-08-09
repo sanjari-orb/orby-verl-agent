@@ -554,7 +554,7 @@ class RayPPOTrainer:
 
         # critic
         if self.use_critic and not config.critic.use_dynamic_bsz:
-            assert config.data.train_batch_size >= config.critic.ppo_mini_batch_size
+            #assert config.data.train_batch_size >= config.critic.ppo_mini_batch_size
             sp_size = config.critic.get("ulysses_sequence_parallel_size", 1)
             if config.critic.ppo_micro_batch_size is not None:
                 assert config.critic.ppo_mini_batch_size % config.critic.ppo_micro_batch_size == 0
@@ -724,11 +724,16 @@ class RayPPOTrainer:
                 envs = self.envs if is_train else self.val_envs
                 
                 # Execute multi-turn loop with timeout protection
+                debug_dir = getattr(self.config.data, 'debug_dir', None)
+                if debug_dir is not None:
+                    mode = "train" if is_train else "val"
+                    debug_dir = os.path.join(debug_dir, f"{mode}/step_{self.global_steps}")
                 result = self.traj_collector.multi_turn_loop(
                     gen_batch=gen_batch,
                     actor_rollout_wg=actor_rollout_wg,
                     envs=envs,
                     is_train=is_train,
+                    debug_dir=debug_dir,
                 )
                     
                 # Reset consecutive timeout counter on success

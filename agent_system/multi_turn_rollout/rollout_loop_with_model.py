@@ -36,7 +36,6 @@ from qwen_vl_utils import process_vision_info
 # Import action parsing utilities for BrowserGym action conversion
 import sys
 
-sys.path.append("/repo/digital-agent")
 from orby.digitalagent.utils.action_parsing_utils import (
     extract_content_by_tags,
     extract_action,
@@ -52,6 +51,12 @@ from orby.digitalagent.actions.browsergym_actions import (
     type,
     wait,
 )
+
+# Import trajectory recording utilities
+from orby.trajectory_collector.utils import record_utils
+from fm.trajectory_data_pb2 import TrajectoryData
+from fm import action_data_pb2
+import os
 
 # Define response parsing tags (from sva_v3.py)
 SVA_THINKING_TAG = "thinking"
@@ -304,6 +309,7 @@ class TrajectoryCollectorWithModel:
         gen_batch: DataProto,
         actor_rollout_wg,
         envs: EnvironmentManagerBase,
+        debug_dir: str | None = None,
     ) -> DataProto:
         """
         Collects trajectories through parallel agent-environment agent_loop using the model.
@@ -359,6 +365,22 @@ class TrajectoryCollectorWithModel:
         total_infos = [[] for _ in range(batch_size)]
         episode_lengths = np.zeros(batch_size, dtype=np.int32)
         episode_rewards = np.zeros(batch_size, dtype=np.float32)
+        
+        # Initialize trajectory data for each environment if debug_dir is provided
+        trajectory_data_list = []
+        before_states = []
+        if debug_dir:
+            for i in range(batch_size):
+                trajectory_data = TrajectoryData()
+                trajectory_data.base_url = ""
+                trajectory_data.goal = goals[i] if i < len(goals) and goals[i] else ""
+                trajectory_data_list.append(trajectory_data)
+                
+                # Create initial state for each environment
+                before_state = record_utils.record_web_state_from_browser_gym_observation(
+                    obs[i]
+                )
+                before_states.append(before_state)
         # Trajectory collection loop
         for _step in range(self.config.env.max_steps):
             active_masks = np.logical_not(is_done)
@@ -512,6 +534,37 @@ class TrajectoryCollectorWithModel:
                         episode_lengths[i] += 1
                         total_infos[i].append(infos[i])
 
+            # Record trajectory data for each environment if debug_dir is provided
+            if debug_dir:
+                for i in range(batch_size):
+                    if active_masks[i]:  # Only record if environment is still active
+                        # Create after state for this environment
+                        after_state = record_utils.record_web_state_from_browser_gym_observation(
+                            observation=next_obs[i],
+                            reward=rewards[i],
+                            terminated=dones[i] if hasattr(dones, '__getitem__') else dones,
+                            truncated=False  # Assuming truncated is handled differently
+                        )
+                        
+                        # Get agent state - we need to get the LLM trace from somewhere
+                        # For now, create empty agent state as we don't have access to agent.llm_trace
+                        agent_state = action_data_pb2.AgentState()
+                        
+                        # Record action data
+                        action_data = record_utils.record_action_data_from_browser_gym_interaction(
+                            domain="",
+                            action_string=str(actions[i]) if actions[i] is not None else "",
+                            after_state=after_state,
+                            before_state=before_states[i],
+                            agent_state=agent_state
+                        )
+                        
+                        # Add to trajectory
+                        trajectory_data_list[i].actions.extend([action_data])
+                        
+                        # Update before state for next step
+                        before_states[i] = after_state
+
             # Update done states - mark environments as done if reward model said should_end
             reward_model_dones = np.array(should_end_batch, dtype=bool)
             is_done = np.logical_or(is_done, dones)
@@ -538,6 +591,18 @@ class TrajectoryCollectorWithModel:
             episode_rewards=episode_rewards,
             episode_lengths=episode_lengths,
         )
+        
+        # Save trajectory data for each environment if debug_dir is provided
+        if debug_dir:
+            self._save_trajectory_data(
+                trajectory_data_list=trajectory_data_list,
+                episode_rewards=episode_rewards,
+                episode_lengths=episode_lengths,
+                goals=goals,
+                traj_uid=traj_uid,
+                debug_dir=debug_dir,
+                batch_size=batch_size
+            )
 
         return total_batch_list, episode_rewards, episode_lengths, success, traj_uid
 
@@ -631,6 +696,7 @@ class TrajectoryCollectorWithModel:
         actor_rollout_wg,
         envs: EnvironmentManagerBase,
         is_train: bool = True,
+        debug_dir: str | None = None,
     ) -> DataProto:
         """
         Select and run the appropriate rollout loop (dynamic or vanilla) using the model.
@@ -670,6 +736,7 @@ class TrajectoryCollectorWithModel:
                 gen_batch=gen_batch,
                 actor_rollout_wg=actor_rollout_wg,
                 envs=envs,
+                debug_dir=debug_dir,
             )
         assert len(total_batch_list) == len(total_episode_rewards)
         assert len(total_batch_list) == len(total_episode_lengths)
@@ -882,3 +949,65 @@ class TrajectoryCollectorWithModel:
         batch_input.meta_info = gen_batch.meta_info
 
         return batch_input
+
+    def _save_trajectory_data(
+        self,
+        trajectory_data_list: List[TrajectoryData],
+        episode_rewards: np.ndarray,
+        episode_lengths: np.ndarray,
+        goals: List[str],
+        traj_uid: np.ndarray,
+        debug_dir: str,
+        batch_size: int
+    ):
+        """Save trajectory data proto files for each environment.
+        
+        Args:
+            trajectory_data_list: List of TrajectoryData protos for each environment
+            episode_rewards: Final rewards for each environment
+            episode_lengths: Episode lengths for each environment
+            goals: Goals for each environment
+            traj_uid: Trajectory UIDs for each environment
+            debug_dir: Debug output directory
+            batch_size: Number of environments
+        """
+        import json
+        from orby.digitalagent.utils import file_utils
+        
+        for i in range(batch_size):
+            # Create directory for each environment using trajectory UID
+            env_debug_dir = os.path.join(debug_dir, f"env_{i}_{str(traj_uid[i])[:8]}")
+            file_utils.makedirs(env_debug_dir, exist_ok=True)
+            
+            # Set success/failure status based on reward
+            if episode_rewards[i] > 0:
+                trajectory_data_list[i].success.CopyFrom(
+                    TrajectoryData.ResultSuccess(answer=f"Got reward {episode_rewards[i]}")
+                )
+            else:
+                trajectory_data_list[i].failure.CopyFrom(
+                    TrajectoryData.ResultFailure(
+                        failure_message=TrajectoryData.ResultFailure.FailureMessage.FAILURE_MESSAGE_UNSPECIFIED
+                    )
+                )
+            
+            # Save trajectory proto file
+            with file_utils.open(
+                os.path.join(env_debug_dir, "trajectory.pb.xz"), "wb"
+            ) as f:
+                f.write(trajectory_data_list[i].SerializeToString())
+            
+            # Save debugging JSON data
+            debugging_data_row = {
+                "example": f"env_{i}",
+                "goal": goals[i] if i < len(goals) and goals[i] else "",
+                "reward": float(episode_rewards[i]),
+                "success": bool(episode_rewards[i] > 0),
+                "steps": int(episode_lengths[i]),
+                "debug_output_dir": env_debug_dir,
+                "traj_uid": str(traj_uid[i])
+            }
+            
+            # Save JSON file
+            with file_utils.open(os.path.join(env_debug_dir, "results.json"), "w") as f:
+                json.dump(debugging_data_row, f, indent=2)
