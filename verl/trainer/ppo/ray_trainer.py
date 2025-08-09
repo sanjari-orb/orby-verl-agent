@@ -442,7 +442,6 @@ class RayPPOTrainer:
         self._consecutive_training_timeouts = 0
         self._consecutive_validation_timeouts = 0
         self._max_consecutive_timeouts = 3
-        self._timeout_seconds = 600  # 10 minutes
         
         # if ref_in_actor is True, the reference policy will be actor without lora applied
         self.ref_in_actor = config.actor_rollout_ref.model.get('lora_rank', 0) > 0
