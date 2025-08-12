@@ -22,6 +22,8 @@ import verl.utils.torch_functional as verl_F
 from transformers import PreTrainedTokenizer, AutoProcessor
 import uuid
 import random
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from verl.models.transformers.qwen2_vl import get_rope_index
 from agent_system.multi_turn_rollout.utils import (
     process_image,
@@ -948,6 +950,31 @@ class TrajectoryCollectorWithModel:
 
         return batch_input
 
+    def _save_single_pb_file(self, trajectory_data: TrajectoryData, file_path: str):
+        """Save a single protobuf file.
+        
+        Args:
+            trajectory_data: TrajectoryData proto to save
+            file_path: Path to save the pb file
+        """
+        from orby.digitalagent.utils import file_utils
+        
+        with file_utils.open(file_path, "wb") as f:
+            f.write(trajectory_data.SerializeToString())
+    
+    def _save_single_json_file(self, data: dict, file_path: str):
+        """Save a single JSON file.
+        
+        Args:
+            data: Dictionary data to save as JSON
+            file_path: Path to save the JSON file
+        """
+        import json
+        from orby.digitalagent.utils import file_utils
+        
+        with file_utils.open(file_path, "w") as f:
+            json.dump(data, f, indent=2)
+
     def _save_trajectory_data(
         self,
         trajectory_data_list: List[TrajectoryData],
@@ -958,7 +985,7 @@ class TrajectoryCollectorWithModel:
         debug_dir: str,
         batch_size: int
     ):
-        """Save trajectory data proto files for each environment.
+        """Save trajectory data proto files for each environment using multithreading.
         
         Args:
             trajectory_data_list: List of TrajectoryData protos for each environment
@@ -969,8 +996,10 @@ class TrajectoryCollectorWithModel:
             debug_dir: Debug output directory
             batch_size: Number of environments
         """
-        import json
         from orby.digitalagent.utils import file_utils
+        
+        # Prepare all data first
+        tasks = []
         
         for i in range(batch_size):
             # Create directory for each environment using trajectory UID
@@ -989,13 +1018,11 @@ class TrajectoryCollectorWithModel:
                     )
                 )
             
-            # Save trajectory proto file
-            with file_utils.open(
-                os.path.join(env_debug_dir, "trajectory.pb.xz"), "wb"
-            ) as f:
-                f.write(trajectory_data_list[i].SerializeToString())
+            # Prepare pb file task
+            pb_file_path = os.path.join(env_debug_dir, "trajectory.pb.xz")
+            tasks.append(("pb", trajectory_data_list[i], pb_file_path))
             
-            # Save debugging JSON data
+            # Prepare JSON data
             debugging_data_row = {
                 "example": f"env_{i}",
                 "goal": goals[i] if i < len(goals) and goals[i] else "",
@@ -1006,6 +1033,20 @@ class TrajectoryCollectorWithModel:
                 "traj_uid": str(traj_uid[i])
             }
             
-            # Save JSON file
-            with file_utils.open(os.path.join(env_debug_dir, "results.json"), "w") as f:
-                json.dump(debugging_data_row, f, indent=2)
+            # Prepare JSON file task
+            json_file_path = os.path.join(env_debug_dir, "results.json")
+            tasks.append(("json", debugging_data_row, json_file_path))
+        
+        # Execute all file write tasks in parallel
+        with ThreadPoolExecutor(max_workers=min(batch_size * 2, 16)) as executor:
+            futures = []
+            for task_type, data, file_path in tasks:
+                if task_type == "pb":
+                    future = executor.submit(self._save_single_pb_file, data, file_path)
+                else:  # json
+                    future = executor.submit(self._save_single_json_file, data, file_path)
+                futures.append(future)
+            
+            # Wait for all tasks to complete
+            for future in futures:
+                future.result()  # This will raise any exceptions that occurred
