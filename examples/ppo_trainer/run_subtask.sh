@@ -5,6 +5,9 @@ ENGINE=${1:-vllm}
 # Kill all chrome processes
 pkill chrome
 
+# Clear debug folder
+aws s3 rm --recursive s3://orby-llm/debug_output/test_ppo_7
+
 # Environment and training parameters
 train_data_size=8
 val_data_size=8
@@ -17,6 +20,8 @@ python3 -m examples.data_preprocess.prepare_subtask \
 
 python3 -m verl.trainer.main_ppo \
     algorithm.adv_estimator=gae \
+    algorithm.lam=0.95 \
+    algorithm.gamma=1.0 \
     data.train_files=$HOME/data/verl-agent/subtask/train.parquet \
     data.val_files=$HOME/data/verl-agent/subtask/test.parquet \
     data.train_batch_size=$train_data_size \
@@ -26,6 +31,7 @@ python3 -m verl.trainer.main_ppo \
     data.filter_overlong_prompts=True \
     data.truncation='error' \
     data.return_raw_chat=True \
+    data.shuffle=True \
     +data.debug_dir=s3://orby-llm/debug_output/test_ppo_7 \
     actor_rollout_ref.model.path=/checkpoints/exp_10 \
     actor_rollout_ref.actor.optim.lr=5e-7 \
@@ -62,7 +68,7 @@ python3 -m verl.trainer.main_ppo \
     algorithm.use_kl_in_reward=False \
     env.env_name=Subtask \
     env.seed=0 \
-    env.max_steps=10 \
+    env.max_steps=15 \
     +env.env_kwargs.headless=true \
     +env.env_kwargs.viewport_width=1280 \
     +env.env_kwargs.viewport_height=859 \
