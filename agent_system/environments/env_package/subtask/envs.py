@@ -497,7 +497,7 @@ class _SubtaskWorkerImpl:
         # Normalize reward - subtask environments typically return 0 or 1
         if reward > 0:
             info["won"] = True
-            reward = 1.0  # Scale up for consistency with other envs
+            reward = 10.0  # Scale up for consistency with other envs
         elif done:
             # RM ends task early and got 0 reward
             info["won"] = False
@@ -681,6 +681,7 @@ class SubtaskMultiProcessEnv(gym.Env):
         group_n: int = 1,
         is_train: bool = True,
         env_kwargs: Dict[str, Any] = None,
+        env_names: List[str] = None,
     ):
         super().__init__()
 
@@ -728,22 +729,13 @@ class SubtaskMultiProcessEnv(gym.Env):
             prompt_builder = SubtaskPromptBuilder()
             self.prompt_builders.append(prompt_builder)
 
-        # Define available subtask environments
-
-
-        if self.is_train:
-            # Use all available environments for training
-            self.available_envs = [
-                #f"browsergym/subtaskbench.online_train.{i}" for i in range(1443)
-                f"browsergym/subtaskbench.online.{i}" for i in range(239) if i != 189
-            ]
-            self.env_indices = list(range(len(self.available_envs)))
+        # Use provided env_names or empty list
+        if env_names is not None:
+            self.available_envs = env_names
         else:
-            # Use all for eval, each time a batch will be sampled
-            self.available_envs = [
-                f"browsergym/subtaskbench.online.{i}" for i in range(239) if i != 189
-            ]
-            self.env_indices = list(range(len(self.available_envs)))
+            self.available_envs = []
+        
+        self.env_indices = list(range(len(self.available_envs)))
 
         logger.info(
             f"SubtaskMultiProcessEnv initialized with {len(self.env_indices)} environments"
@@ -764,7 +756,7 @@ class SubtaskMultiProcessEnv(gym.Env):
         # Select random environments for each worker group
         selected_envs = []
         for i in range(self.env_num):
-            env_idx = self._rng.choice(self.env_indices)
+            env_idx = i # self._rng.choice(self.env_indices)
             env_name = self.available_envs[env_idx]
             # Repeat for group_n workers
             selected_envs.extend([env_name] * self.group_n)
@@ -954,6 +946,7 @@ def build_subtask_envs(
     group_n: int = 1,
     is_train: bool = True,
     env_kwargs: Dict[str, Any] = None,
+    env_names: List[str] = None,
 ) -> SubtaskMultiProcessEnv:
     """Build subtask environments compatible with verl-agent training."""
     return SubtaskMultiProcessEnv(
@@ -962,4 +955,5 @@ def build_subtask_envs(
         group_n=group_n,
         is_train=is_train,
         env_kwargs=env_kwargs,
+        env_names=env_names,
     )

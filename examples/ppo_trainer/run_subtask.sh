@@ -11,15 +11,14 @@ val_data_size=8
 group_size=1
 
 # We only use data preparation to indicate the modality and the data size.
-python3 -m examples.data_preprocess.prepare \
-    --mode 'text' \
-    --train_data_size 1443 \
-    --val_data_size 40
+python3 -m examples.data_preprocess.prepare_subtask \
+    --train_data_size 16 \
+    --val_data_size 16
 
 python3 -m verl.trainer.main_ppo \
     algorithm.adv_estimator=gae \
-    data.train_files=$HOME/data/verl-agent/text/train.parquet \
-    data.val_files=$HOME/data/verl-agent/text/test.parquet \
+    data.train_files=$HOME/data/verl-agent/subtask/train.parquet \
+    data.val_files=$HOME/data/verl-agent/subtask/test.parquet \
     data.train_batch_size=$train_data_size \
     data.val_batch_size=$val_data_size \
     data.max_prompt_length=7680 \
@@ -27,6 +26,7 @@ python3 -m verl.trainer.main_ppo \
     data.filter_overlong_prompts=True \
     data.truncation='error' \
     data.return_raw_chat=True \
+    +data.debug_dir=s3://orby-llm/debug_output/test_ppo_7 \
     actor_rollout_ref.model.path=/checkpoints/exp_10 \
     actor_rollout_ref.actor.optim.lr=5e-7 \
     actor_rollout_ref.model.use_remove_padding=False \
@@ -75,7 +75,7 @@ python3 -m verl.trainer.main_ppo \
     trainer.experiment_name='ppo_subtask' \
     trainer.n_gpus_per_node=8 \
     trainer.nnodes=1 \
-    trainer.save_freq=20 \
-    trainer.test_freq=1 \
-    trainer.total_epochs=5 \
+    trainer.save_freq=-1 \
+    trainer.test_freq=5 \
+    trainer.total_epochs=100 \
     trainer.val_before_train=True $@

@@ -669,7 +669,7 @@ def make_envs(config):
         exit(1)
 
 
-def make_training_envs(config):
+def make_training_envs(config, env_names=None):
     """
     Create only training environments for subtask environment
     """
@@ -696,14 +696,15 @@ def make_training_envs(config):
         env_num=config.data.train_batch_size,
         group_n=group_n,
         is_train=True,
-        env_kwargs=env_kwargs
+        env_kwargs=env_kwargs,
+        env_names=env_names
     )
     
     envs = SubtaskEnvironmentManager(_envs, None, config)
     return envs
 
 
-def make_val_envs(config):
+def make_val_envs(config, env_names=None):
     """
     Create only validation environments for subtask environment
     """
@@ -725,7 +726,8 @@ def make_val_envs(config):
         env_num=config.data.val_batch_size,
         group_n=1,
         is_train=False,
-        env_kwargs=env_kwargs
+        env_kwargs=env_kwargs,
+        env_names=env_names
     )
     
     val_envs = SubtaskEnvironmentManager(_val_envs, None, config)

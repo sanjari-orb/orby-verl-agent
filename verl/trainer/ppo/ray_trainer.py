@@ -647,11 +647,12 @@ class RayPPOTrainer:
         except Exception as e:
             print(f"Warning: Could not set total_training_steps in config. Structure missing? Error: {e}")
 
-    def _close_and_recreate_training_environments(self, forced=False):
+    def _close_and_recreate_training_environments(self, forced=False, env_names=None):
         """Close current training environments and create new ones.
         
         Args:
             forced (bool): If True, forcefully kill Ray workers without waiting for graceful shutdown.
+            env_names (list): Optional list of environment names for subtask environments.
         """
         # Close existing training environments
         if self.envs is not None:
@@ -666,7 +667,7 @@ class RayPPOTrainer:
             if "subtask" in self._env_config.env.env_name.lower():
                 from agent_system.environments.env_manager import make_training_envs
                 self._env_config.env.seed = int(self._rng.integers(1000))
-                self.envs = make_training_envs(self._env_config)
+                self.envs = make_training_envs(self._env_config, env_names=env_names)
             else:
                 from agent_system.environments import make_envs
                 self._env_config.env.seed = int(self._rng.integers(1000))
@@ -677,11 +678,12 @@ class RayPPOTrainer:
             # Keep original environments if recreation fails
             pass
     
-    def _close_and_recreate_validation_environments(self, forced=False):
+    def _close_and_recreate_validation_environments(self, forced=False, env_names=None):
         """Close current validation environments and create new ones.
         
         Args:
             forced (bool): If True, forcefully kill Ray workers without waiting for graceful shutdown.
+            env_names (list): Optional list of environment names for subtask environments.
         """
         # Close existing validation environments
         if self.val_envs is not None:
@@ -696,7 +698,7 @@ class RayPPOTrainer:
             if "subtask" in self._env_config.env.env_name.lower():
                 from agent_system.environments.env_manager import make_val_envs
                 self._env_config.env.seed = int(self._rng.integers(1000))
-                self.val_envs = make_val_envs(self._env_config)
+                self.val_envs = make_val_envs(self._env_config, env_names=env_names)
             else:
                 from agent_system.environments import make_envs
                 self._env_config.env.seed = int(self._rng.integers(1000))
@@ -712,12 +714,17 @@ class RayPPOTrainer:
         # Loop over max consecutive timeouts instead of using recursion
         for attempt in range(self._max_consecutive_timeouts):
             try:
+                # Extract env_names from extra_info if available
+                # Try to get extra_info from the batch
+                extra_info_list = gen_batch.non_tensor_batch.get('extra_info', [])
+                env_names = [info.get('env_name') for info in extra_info_list if isinstance(info, dict) and 'env_name' in info]
+
                 # Recreate environments after timeout/error
                 try:
                     if is_train:
-                        self._close_and_recreate_training_environments(forced=True)
+                        self._close_and_recreate_training_environments(forced=True, env_names=env_names)
                     else:
-                        self._close_and_recreate_validation_environments(forced=True)
+                        self._close_and_recreate_validation_environments(forced=True, env_names=env_names)
                 except Exception as recreate_error:
                     print(f"Warning: Error recreating {timeout_type} environments: {recreate_error}")
 
