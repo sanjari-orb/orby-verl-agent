@@ -717,7 +717,7 @@ class RayPPOTrainer:
                 # Extract env_names from extra_info if available
                 # Try to get extra_info from the batch
                 extra_info_list = gen_batch.non_tensor_batch.get('extra_info', [])
-                env_names = [info.get('env_name') for info in extra_info_list if isinstance(info, dict) and 'env_name' in info]
+                env_names = [info.get('env_name') for info in extra_info_list]
 
                 # Recreate environments after timeout/error
                 try:
@@ -854,7 +854,7 @@ class RayPPOTrainer:
             sample_inputs.extend(input_texts)
 
             batch_keys_to_pop = ["input_ids", "attention_mask", "position_ids"]
-            non_tensor_batch_keys_to_pop = ["raw_prompt_ids", "data_source"]
+            non_tensor_batch_keys_to_pop = ["raw_prompt_ids", "data_source", "extra_info"]
             if "multi_modal_data" in test_batch.non_tensor_batch:
                 non_tensor_batch_keys_to_pop.append("multi_modal_data")
             if "raw_prompt" in test_batch.non_tensor_batch:
@@ -1170,7 +1170,7 @@ class RayPPOTrainer:
 
                 # pop those keys for generation
                 batch_keys_to_pop = ["input_ids", "attention_mask", "position_ids"]
-                non_tensor_batch_keys_to_pop = ["raw_prompt_ids", "data_source"]
+                non_tensor_batch_keys_to_pop = ["raw_prompt_ids", "data_source", "extra_info"]
                 if "multi_modal_data" in batch.non_tensor_batch:
                     non_tensor_batch_keys_to_pop.append("multi_modal_data")
                 if "raw_prompt" in batch.non_tensor_batch:

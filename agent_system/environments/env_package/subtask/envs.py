@@ -730,11 +730,7 @@ class SubtaskMultiProcessEnv(gym.Env):
             self.prompt_builders.append(prompt_builder)
 
         # Use provided env_names or empty list
-        if env_names is not None:
-            self.available_envs = env_names
-        else:
-            self.available_envs = []
-        
+        self.available_envs = env_names
         self.env_indices = list(range(len(self.available_envs)))
 
         logger.info(

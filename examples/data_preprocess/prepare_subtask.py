@@ -35,11 +35,11 @@ if __name__ == '__main__':
         data_list = []
         ids = [i for i in range(239) if (i >= 90 and i <= 97) or (i >= 75 and i <= 82)]
         print(ids)
-        for i in ids:
+        for idx in ids:
             env_name = f"browsergym/subtaskbench.online.{idx}"
             
             data = {
-                "data_source": args.mode,
+                "data_source": "subtask",
                 "prompt": [{
                     "role": "user",
                     "content": "Complete the goal",
