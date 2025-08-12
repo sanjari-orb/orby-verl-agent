@@ -536,13 +536,7 @@ class SubtaskEnvironmentManager(EnvironmentManagerBase):
     def step(self, text_actions: List[Any]):
         """Execute step and return raw observations."""
         # Parse agent responses and update response history
-        valids = [1] * len(text_actions)
         raw_obs, rewards, dones, infos = self.envs.step(text_actions)
-        
-        # Add action validity to infos
-        for i, info in enumerate(infos):
-            info['is_action_valid'] = to_numpy(valids[i])
-        
         # Return raw observations directly
         rewards = to_numpy(rewards)
         dones = to_numpy(dones)

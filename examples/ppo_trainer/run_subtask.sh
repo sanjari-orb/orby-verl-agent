@@ -6,7 +6,8 @@ ENGINE=${1:-vllm}
 pkill chrome
 
 # Clear debug folder
-aws s3 rm --recursive s3://orby-llm/debug_output/test_ppo_7
+DEBUG_DIR=s3://orby-llm/debug_output/test_ppo_8
+aws s3 rm --recursive $DEBUG_DIR
 
 # Environment and training parameters
 train_data_size=8
@@ -32,8 +33,8 @@ python3 -m verl.trainer.main_ppo \
     data.truncation='error' \
     data.return_raw_chat=True \
     data.shuffle=True \
-    +data.debug_dir=s3://orby-llm/debug_output/test_ppo_7 \
-    actor_rollout_ref.model.path=/checkpoints/exp_10 \
+    +data.debug_dir=$DEBUG_DIR \
+    actor_rollout_ref.model.path=Qwen/Qwen2.5-VL-3B-Instruct \
     actor_rollout_ref.actor.optim.lr=5e-7 \
     actor_rollout_ref.model.use_remove_padding=False \
     actor_rollout_ref.actor.ppo_mini_batch_size=8 \
@@ -52,7 +53,7 @@ python3 -m verl.trainer.main_ppo \
     actor_rollout_ref.rollout.enable_chunked_prefill=False \
     actor_rollout_ref.rollout.enforce_eager=False \
     actor_rollout_ref.rollout.free_cache_engine=False \
-    actor_rollout_ref.rollout.val_kwargs.temperature=0.1 \
+    actor_rollout_ref.rollout.val_kwargs.temperature=0.0 \
     actor_rollout_ref.rollout.val_kwargs.do_sample=True \
     actor_rollout_ref.ref.log_prob_micro_batch_size_per_gpu=1 \
     actor_rollout_ref.ref.fsdp_config.param_offload=True \
@@ -60,7 +61,7 @@ python3 -m verl.trainer.main_ppo \
     actor_rollout_ref.actor.invalid_action_penalty_coef=0.15 \
     critic.optim.lr=1e-5 \
     critic.model.use_remove_padding=False \
-    critic.model.path=/checkpoints/exp_10 \
+    critic.model.path=Qwen/Qwen2.5-VL-3B-Instruct \
     critic.model.enable_gradient_checkpointing=True \
     critic.ppo_micro_batch_size_per_gpu=1 \
     critic.model.fsdp_config.param_offload=True \
@@ -75,7 +76,7 @@ python3 -m verl.trainer.main_ppo \
     +env.env_kwargs.allow_multiple_actions=true \
     +env.env_kwargs.static_port=3000 \
     env.rollout.n=$group_size \
-    trainer.critic_warmup=0 \
+    trainer.critic_warmup=5 \
     trainer.logger='["console","wandb"]' \
     trainer.project_name='verl_agent_subtask' \
     trainer.experiment_name='ppo_subtask' \

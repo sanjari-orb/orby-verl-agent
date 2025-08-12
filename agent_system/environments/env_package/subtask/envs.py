@@ -465,7 +465,6 @@ class _SubtaskWorkerImpl:
         # Return observation (raw or text) and enhanced info
         info = dict(info or {})
         info["goal"] = obs.get("goal", "")
-        info["available_actions"] = self._get_available_actions()
         info["env_name"] = env_name
 
         # Return raw observation
@@ -490,7 +489,6 @@ class _SubtaskWorkerImpl:
 
         # Process info
         info = dict(info or {})
-        info["available_actions"] = self._get_available_actions()
         info["terminated"] = terminated
         info["truncated"] = truncated
         
@@ -498,10 +496,6 @@ class _SubtaskWorkerImpl:
         if reward > 0:
             info["won"] = True
             reward = 10.0  # Scale up for consistency with other envs
-        elif done:
-            # RM ends task early and got 0 reward
-            info["won"] = False
-            reward = -1.0
         else:
             # Task still ongoing.
             info["won"] = False
@@ -509,21 +503,6 @@ class _SubtaskWorkerImpl:
 
         # Return raw observation
         return obs, reward, done, info
-
-    def _get_available_actions(self) -> List[str]:
-        """Get available actions for the current state."""
-        # Subtask environments typically have open-ended action spaces
-        # Return common web interaction actions
-        return [
-            "click",
-            "type",
-            "scroll",
-            "key_press",
-            "hover",
-            "drag_and_drop",
-            "wait",
-            "complete",
-        ]
 
     def _cleanup_current_env(self):
         """Clean up current environment and server handler."""

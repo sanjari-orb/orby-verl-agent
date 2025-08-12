@@ -582,8 +582,8 @@ class TrajectoryCollectorWithModel:
                 break
 
         # Rewrite all 0 rewards to -0.2.
-        episode_rewards[episode_rewards == 0.0] = -1.0
-        print('Final trajectory rewards', episode_rewards)
+        #episode_rewards[episode_rewards == 0.0] = -1.0
+        #print('Final trajectory rewards', episode_rewards)
 
         success: Dict[str, np.ndarray] = envs.success_evaluator(
             total_infos=total_infos,
