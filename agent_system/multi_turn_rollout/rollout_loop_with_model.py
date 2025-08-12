@@ -487,9 +487,6 @@ class TrajectoryCollectorWithModel:
             # Prepare reward model batch for trajectory
             rm_batch.non_tensor_batch["uid"] = uid_batch
             rm_batch.non_tensor_batch["traj_uid"] = traj_uid
-            rm_batch.non_tensor_batch["rewards"] = torch_to_numpy(
-                rewards, is_object=True
-            )
             rm_batch.non_tensor_batch["active_masks"] = torch_to_numpy(
                 active_masks, is_object=True
             )
@@ -502,9 +499,6 @@ class TrajectoryCollectorWithModel:
             # Prepare executor batch for trajectory
             executor_batch.non_tensor_batch["uid"] = uid_batch
             executor_batch.non_tensor_batch["traj_uid"] = traj_uid
-            executor_batch.non_tensor_batch["rewards"] = torch_to_numpy(
-                rewards, is_object=True
-            )
             executor_batch.non_tensor_batch["active_masks"] = torch_to_numpy(
                 active_masks, is_object=True
             )
@@ -584,6 +578,10 @@ class TrajectoryCollectorWithModel:
             # Break if all environments are done
             if is_done.all():
                 break
+
+        # Rewrite all 0 rewards to -0.2.
+        episode_rewards[episode_rewards == 0.0] = -1.0
+        print('Final trajectory rewards', episode_rewards)
 
         success: Dict[str, np.ndarray] = envs.success_evaluator(
             total_infos=total_infos,

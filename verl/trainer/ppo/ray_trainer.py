@@ -1378,6 +1378,7 @@ class RayPPOTrainer:
                     if self.val_reward_fn is not None and self.config.trainer.test_freq > 0 and (is_last_step or self.global_steps % self.config.trainer.test_freq == 0):
                         with _timer("testing", timing_raw):
                             val_metrics: dict = self._validate()
+                            logger.log(data=val_metrics, step=self.global_steps)
                             if is_last_step:
                                 last_val_metrics = val_metrics
                         metrics.update(val_metrics)
