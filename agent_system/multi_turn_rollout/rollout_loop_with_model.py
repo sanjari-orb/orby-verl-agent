@@ -440,7 +440,9 @@ class TrajectoryCollectorWithModel:
                             parsed_executor_response.action
                         )
                     except:
+                        print(f"Parse executor response error: {executor_response[i]}")
                         executor_action = None
+
                     actions.append(executor_action)
 
                     # Store executor data for history update (only for executor responses)
