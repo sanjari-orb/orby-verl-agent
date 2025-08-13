@@ -591,7 +591,7 @@ class TrajectoryCollectorWithModel:
             print("Env done", dones)
             print("RM done", reward_model_dones)
             print("Action invalid", np.logical_not(action_validity))
-            print("Final done", dones)
+            print("Final done", is_done)
 
             # Break if all environments are done
             if is_done.all():
