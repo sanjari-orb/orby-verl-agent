@@ -262,7 +262,7 @@ pip install -r requirements.txt
 . scripts/setup_browsergym.sh
 playwright install-deps
 playwright install
-cd ..
+cd /
 
 # Install verl-agent
 cd verl-agent/
@@ -272,8 +272,6 @@ pip install -U transformers==4.51.1
 pip install flash_attn==2.7.4.post1
 # Somehow we need to install this version of protobuf
 pip install protobuf==3.20.*
-# Switch to the subtask branch
-git switch subtask
 ```
 
 **Run agent with the subtask env (example):**
