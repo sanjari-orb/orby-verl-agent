@@ -25,6 +25,8 @@ import random
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from verl.models.transformers.qwen2_vl import get_rope_index
+from contextlib import contextmanager
+from codetiming import Timer
 from agent_system.multi_turn_rollout.utils import (
     process_image,
     to_list_of_dict,
@@ -69,6 +71,28 @@ SVA_ANSWER_TAG = "answer"
 SVA_REASONING_TAG = "reasoning"
 
 from dataclasses import dataclass
+from typing import Dict
+
+
+@contextmanager
+def _timer(name: str, timing_raw: Dict[str, float]):
+    """Context manager for timing code execution.
+
+    This utility function measures the execution time of code within its context
+    and accumulates the timing information in the provided dictionary.
+
+    Args:
+        name (str): The name/identifier for this timing measurement.
+        timing_raw (Dict[str, float]): Dictionary to store timing information.
+
+    Yields:
+        None: This is a context manager that yields control back to the code block.
+    """
+    with Timer(name=name, logger=None) as timer:
+        yield
+    if name not in timing_raw:
+        timing_raw[name] = 0
+    timing_raw[name] += timer.last
 
 
 @dataclass
@@ -312,6 +336,7 @@ class TrajectoryCollectorWithModel:
         actor_rollout_wg,
         envs: EnvironmentManagerBase,
         debug_dir: str | None = None,
+        timing_raw: Dict[str, float] | None = None,
     ) -> DataProto:
         """
         Collects trajectories through parallel agent-environment agent_loop using the model.
@@ -320,6 +345,8 @@ class TrajectoryCollectorWithModel:
             gen_batch (DataProto): Initial batch with prompts to start the agent_loop
             actor_rollout_wg: Worker group containing the actor model for policy decisions
             envs (EnvironmentManagerBase): Environment manager containing parallel environment instances
+            debug_dir (str | None): Debug output directory for trajectory data
+            timing_raw (Dict[str, float] | None): Dictionary to store timing information
 
         Returns:
             total_batch_list (List[Dict]): List of trajectory data for each environment
@@ -328,6 +355,9 @@ class TrajectoryCollectorWithModel:
             success (Dict[str, np.ndarray]): Success samples for each environment
             traj_uid (np.ndarray): Trajectory unique identifiers
         """
+        # Initialize timing dictionary if not provided
+        if timing_raw is None:
+            timing_raw = {}
         # Initial observations from the environment
         obs, infos = envs.reset()
         goals = [o.get("goal", None) for o in obs]
@@ -387,100 +417,105 @@ class TrajectoryCollectorWithModel:
             active_masks = np.logical_not(is_done)
 
             # Step 1: Generate reward model responses for all environments
-            rm_prompts = envs.envs.build_reward_model_prompts(obs)
-            rm_batch = self.preprocess_batch(gen_batch=gen_batch, obs=rm_prompts)
-            rm_batch_input = self._prepare_batch_for_generation(rm_batch, gen_batch)
-            rm_batch_output = actor_rollout_wg.generate_sequences(rm_batch_input)
-            rm_responses = self.tokenizer.batch_decode(
-                rm_batch_output.batch["responses"], skip_special_tokens=True
-            )
+            with _timer("step1_reward_model_call", timing_raw):
+                rm_prompts = envs.envs.build_reward_model_prompts(obs)
+                rm_batch = self.preprocess_batch(gen_batch=gen_batch, obs=rm_prompts)
+                rm_batch_input = self._prepare_batch_for_generation(rm_batch, gen_batch)
+                rm_batch_output = actor_rollout_wg.generate_sequences(rm_batch_input)
+                rm_responses = self.tokenizer.batch_decode(
+                    rm_batch_output.batch["responses"], skip_special_tokens=True
+                )
 
             # Step 2: Generate executor responses for all environments
-            executor_prompts = envs.envs.build_executor_prompts(obs)
-            executor_batch = self.preprocess_batch(
-                gen_batch=gen_batch, obs=executor_prompts
-            )
-            executor_batch_input = self._prepare_batch_for_generation(
-                executor_batch, gen_batch
-            )
-            executor_batch_output = actor_rollout_wg.generate_sequences(
-                executor_batch_input
-            )
-            executor_responses = self.tokenizer.batch_decode(
-                executor_batch_output.batch["responses"], skip_special_tokens=True
-            )
+            with _timer("step2_executor_call", timing_raw):
+                executor_prompts = envs.envs.build_executor_prompts(obs)
+                executor_batch = self.preprocess_batch(
+                    gen_batch=gen_batch, obs=executor_prompts
+                )
+                executor_batch_input = self._prepare_batch_for_generation(
+                    executor_batch, gen_batch
+                )
+                executor_batch_output = actor_rollout_wg.generate_sequences(
+                    executor_batch_input
+                )
+                executor_responses = self.tokenizer.batch_decode(
+                    executor_batch_output.batch["responses"], skip_special_tokens=True
+                )
 
             # Step 3: Parse responses and prepare actions
-            should_end_batch = []
-            actions = []
-            executor_thinking_list = []
-            executor_action_list = []
-            executor_indices = []
+            with _timer("step3_parse_actions", timing_raw):
+                should_end_batch = []
+                actions = []
+                executor_thinking_list = []
+                executor_action_list = []
+                executor_indices = []
 
-            for i, rm_response in enumerate(rm_responses):
-                try:
-                    # Parse reward model response
-                    parsed_rm_response = self._parse_reward_model_response(rm_response)
-                    should_end_batch.append(parsed_rm_response.should_end)
+                for i, rm_response in enumerate(rm_responses):
+                    try:
+                        # Parse reward model response
+                        parsed_rm_response = self._parse_reward_model_response(rm_response)
+                        should_end_batch.append(parsed_rm_response.should_end)
 
-                    if parsed_rm_response.should_end:
-                        # Use reward model response to create final action
-                        try:
-                            final_action = self._create_action_from_reward_model_response(
-                                parsed_rm_response
-                            )
-                        except:
-                            print(f"Parse RM final action error: {parsed_rm_response}")
-                            final_action = None
+                        if parsed_rm_response.should_end:
+                            # Use reward model response to create final action
+                            try:
+                                final_action = self._create_action_from_reward_model_response(
+                                    parsed_rm_response
+                                )
+                            except:
+                                print(f"Parse RM final action error: {parsed_rm_response}")
+                                final_action = None
 
-                        actions.append(final_action)
-                    else:
-                        try:
-                            # Parse executor response to extract thinking and action
-                            parsed_executor_response = self._parse_model_response(
-                                executor_responses[i]
-                            )
-                            # Convert parsed action to BrowserGym format
-                            executor_action = self._convert_response_to_browsergym_action(
+                            actions.append(final_action)
+                        else:
+                            try:
+                                # Parse executor response to extract thinking and action
+                                parsed_executor_response = self._parse_model_response(
+                                    executor_responses[i]
+                                )
+                                # Convert parsed action to BrowserGym format
+                                executor_action = self._convert_response_to_browsergym_action(
+                                    parsed_executor_response.action
+                                )
+                            except:
+                                print(f"Parse executor response error: {executor_responses[i]}")
+                                parsed_executor_response = ExecutorResponse(thinking=None, action=None)
+                                executor_action = None
+
+                            actions.append(executor_action)
+
+                            # Store executor data for history update (only for executor responses)
+                            executor_thinking_list.append(parsed_executor_response.thinking)
+                            executor_action_list.append(
                                 parsed_executor_response.action
-                            )
-                        except:
-                            print(f"Parse executor response error: {executor_responses[i]}")
-                            parsed_executor_response = ExecutorResponse(thinking=None, action=None)
-                            executor_action = None
+                            )  # Use original action string, not converted
+                            executor_indices.append(i)
+                    except:
+                        actions.append(None)
+                        executor_thinking_list.append(None)
+                        executor_action_list.append(None)
+                        print(f"Parse reward model response error: {rm_response}")
 
-                        actions.append(executor_action)
+                # Update prompt builders history only for executor responses
+                # Create full-sized lists with empty strings for non-executor responses
+                full_thinking_list = [None] * len(actions)
+                full_action_list = [None] * len(actions)
 
-                        # Store executor data for history update (only for executor responses)
-                        executor_thinking_list.append(parsed_executor_response.thinking)
-                        executor_action_list.append(
-                            parsed_executor_response.action
-                        )  # Use original action string, not converted
-                        executor_indices.append(i)
-                except:
-                    actions.append(None)
-                    executor_thinking_list.append(None)
-                    executor_action_list.append(None)
-                    print(f"Parse reward model response error: {rm_response}")
+                # Fill in executor responses at their correct positions
+                for idx, (thinking, action) in zip(
+                    executor_indices, zip(executor_thinking_list, executor_action_list)
+                ):
+                    full_thinking_list[idx] = thinking
+                    full_action_list[idx] = action
 
-            # Update prompt builders history only for executor responses
-            # Create full-sized lists with empty strings for non-executor responses
-            full_thinking_list = [None] * len(actions)
-            full_action_list = [None] * len(actions)
+                # Only call update if we have any executor responses
+                envs.envs.update_prompt_builders_history(
+                    full_thinking_list, full_action_list
+                )
 
-            # Fill in executor responses at their correct positions
-            for idx, (thinking, action) in zip(
-                executor_indices, zip(executor_thinking_list, executor_action_list)
-            ):
-                full_thinking_list[idx] = thinking
-                full_action_list[idx] = action
-
-            # Only call update if we have any executor responses
-            envs.envs.update_prompt_builders_history(
-                full_thinking_list, full_action_list
-            )
-
-            next_obs, rewards, dones, infos = envs.step(actions)
+            # Step 4: Environment step execution
+            with _timer("step4_env_step", timing_raw):
+                next_obs, rewards, dones, infos = envs.step(actions)
 
             if len(rewards.shape) == 2:
                 rewards = rewards.squeeze(1)
@@ -498,48 +533,49 @@ class TrajectoryCollectorWithModel:
                 len(rewards) == batch_size
             ), f"env should return rewards for all environments, got {len(rewards)} rewards for {batch_size} environments"
 
-            # Step 4: Add both reward model and executor batches to trajectory
-            # Prepare reward model batch for trajectory
-            rm_batch.non_tensor_batch["uid"] = uid_batch
-            rm_batch.non_tensor_batch["traj_uid"] = traj_uid
-            rm_batch.non_tensor_batch["active_masks"] = torch_to_numpy(
-                active_masks, is_object=True
-            )
-            rm_batch.non_tensor_batch["is_action_valid"] = action_validity
-            rm_batch.non_tensor_batch["step_type"] = ["reward_model"] * batch_size
-            rm_batch = rm_batch.union(rm_batch_output)
+            # Step 5: Add both reward model and executor batches to trajectory
+            with _timer("step5_add_to_trajectory", timing_raw):
+                # Prepare reward model batch for trajectory
+                rm_batch.non_tensor_batch["uid"] = uid_batch
+                rm_batch.non_tensor_batch["traj_uid"] = traj_uid
+                rm_batch.non_tensor_batch["active_masks"] = torch_to_numpy(
+                    active_masks, is_object=True
+                )
+                rm_batch.non_tensor_batch["is_action_valid"] = action_validity
+                rm_batch.non_tensor_batch["step_type"] = ["reward_model"] * batch_size
+                rm_batch = rm_batch.union(rm_batch_output)
 
-            # Prepare executor batch for trajectory
-            executor_batch.non_tensor_batch["uid"] = uid_batch
-            executor_batch.non_tensor_batch["traj_uid"] = traj_uid
-            executor_batch.non_tensor_batch["active_masks"] = torch_to_numpy(
-                active_masks, is_object=True
-            )
-            executor_batch.non_tensor_batch["is_action_valid"] = (
-                action_validity  # Use actual action validity
-            )
-            executor_batch.non_tensor_batch["step_type"] = ["executor"] * batch_size
-            executor_batch = executor_batch.union(executor_batch_output)
+                # Prepare executor batch for trajectory
+                executor_batch.non_tensor_batch["uid"] = uid_batch
+                executor_batch.non_tensor_batch["traj_uid"] = traj_uid
+                executor_batch.non_tensor_batch["active_masks"] = torch_to_numpy(
+                    active_masks, is_object=True
+                )
+                executor_batch.non_tensor_batch["is_action_valid"] = (
+                    action_validity  # Use actual action validity
+                )
+                executor_batch.non_tensor_batch["step_type"] = ["executor"] * batch_size
+                executor_batch = executor_batch.union(executor_batch_output)
 
-            # Convert to list format
-            rm_batch_list: list[dict] = to_list_of_dict(rm_batch)
-            executor_batch_list: list[dict] = to_list_of_dict(executor_batch)
+                # Convert to list format
+                rm_batch_list: list[dict] = to_list_of_dict(rm_batch)
+                executor_batch_list: list[dict] = to_list_of_dict(executor_batch)
 
-            # Add batches to trajectory and update episode lengths
-            for i in range(batch_size):
-                # Only add to trajectory and update lengths if environment is still active
-                # and the worker is not marked as bad
-                if active_masks[i]:
-                    # Always add reward model step
-                    total_batch_list[i].append(rm_batch_list[i])
-                    episode_lengths[i] += 1
-                    total_infos[i].append(infos[i])
-
-                    if not should_end_batch[i]:
-                        # Only add executor step if reward model didn't say should_end
-                        total_batch_list[i].append(executor_batch_list[i])
+                # Add batches to trajectory and update episode lengths
+                for i in range(batch_size):
+                    # Only add to trajectory and update lengths if environment is still active
+                    # and the worker is not marked as bad
+                    if active_masks[i]:
+                        # Always add reward model step
+                        total_batch_list[i].append(rm_batch_list[i])
                         episode_lengths[i] += 1
                         total_infos[i].append(infos[i])
+
+                        if not should_end_batch[i]:
+                            # Only add executor step if reward model didn't say should_end
+                            total_batch_list[i].append(executor_batch_list[i])
+                            episode_lengths[i] += 1
+                            total_infos[i].append(infos[i])
 
             # Record trajectory data for each environment if debug_dir is provided
             if debug_dir:
@@ -668,6 +704,7 @@ class TrajectoryCollectorWithModel:
                     gen_batch=gen_batch,
                     actor_rollout_wg=actor_rollout_wg,
                     envs=envs,
+                    timing_raw=None,  # Dynamic loop doesn't track timing per iteration
                 )
             )
             batch_list, episode_rewards, episode_lengths, success, traj_uid = (
@@ -711,6 +748,7 @@ class TrajectoryCollectorWithModel:
         envs: EnvironmentManagerBase,
         is_train: bool = True,
         debug_dir: str | None = None,
+        timing_raw: Dict[str, float] | None = None,
     ) -> DataProto:
         """
         Select and run the appropriate rollout loop (dynamic or vanilla) using the model.
@@ -720,6 +758,8 @@ class TrajectoryCollectorWithModel:
             actor_rollout_wg: Actor model workers for generating responses.
             envs (EnvironmentManagerBase): Environment manager for interaction.
             is_train (bool): Whether in training mode (affects dynamic sampling).
+            debug_dir (str | None): Debug output directory for trajectory data.
+            timing_raw (Dict[str, float] | None): Dictionary to store timing information.
 
         Returns:
             DataProto: Final collected trajectory data with metadata.
@@ -751,6 +791,7 @@ class TrajectoryCollectorWithModel:
                 actor_rollout_wg=actor_rollout_wg,
                 envs=envs,
                 debug_dir=debug_dir,
+                timing_raw=timing_raw,
             )
         assert len(total_batch_list) == len(total_episode_rewards)
         assert len(total_batch_list) == len(total_episode_lengths)

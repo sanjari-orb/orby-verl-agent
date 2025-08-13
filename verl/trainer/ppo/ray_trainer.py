@@ -709,7 +709,7 @@ class RayPPOTrainer:
             # Keep original environments if recreation fails
             pass
     
-    def _multi_turn_loop_with_timeout(self, gen_batch, actor_rollout_wg, is_train=True):
+    def _multi_turn_loop_with_timeout(self, gen_batch, actor_rollout_wg, is_train=True, timing_raw=None):
         """Execute multi_turn_loop with timeout protection and environment recreation."""        
         # Loop over max consecutive timeouts instead of using recursion
         mode = "train" if is_train else "val"
@@ -743,6 +743,7 @@ class RayPPOTrainer:
                     envs=envs,
                     is_train=is_train,
                     debug_dir=debug_dir,
+                    timing_raw=timing_raw
                 )
                     
                 # Reset consecutive timeout counter on success
@@ -1204,7 +1205,8 @@ class RayPPOTrainer:
                         gen_batch_output = self._multi_turn_loop_with_timeout(
                             gen_batch=gen_batch,
                             actor_rollout_wg=self.actor_rollout_wg,
-                            is_train=True
+                            is_train=True,
+                            timing_raw=timing_raw
                         )
                         
                     if self.config.algorithm.adv_estimator == AdvantageEstimator.REMAX:

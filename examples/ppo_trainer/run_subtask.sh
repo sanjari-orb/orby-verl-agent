@@ -6,7 +6,7 @@ ENGINE=${1:-vllm}
 pkill chrome
 
 # Clear debug folder
-DEBUG_DIR=s3://orby-llm/debug_output/test_ppo_9
+DEBUG_DIR=s3://orby-llm/debug_output/test_ppo_10
 aws s3 rm --recursive $DEBUG_DIR
 
 # Environment and training parameters
@@ -53,6 +53,7 @@ python3 -m verl.trainer.main_ppo \
     actor_rollout_ref.rollout.enable_chunked_prefill=False \
     actor_rollout_ref.rollout.enforce_eager=False \
     actor_rollout_ref.rollout.free_cache_engine=False \
+    actor_rollout_ref.rollout.temperature=0.3 \
     actor_rollout_ref.rollout.val_kwargs.temperature=0.0 \
     actor_rollout_ref.rollout.val_kwargs.do_sample=True \
     actor_rollout_ref.ref.log_prob_micro_batch_size_per_gpu=1 \
