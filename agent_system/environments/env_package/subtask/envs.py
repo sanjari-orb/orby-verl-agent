@@ -44,7 +44,6 @@ try:
     from orby.digitalagent.actions.browsergym_actions import BrowserGymActions
     from browsergym.core.action.highlevel import HighLevelActionSet
     import browsergym.visualwebarena
-    import browsergym.workarena
     from orby.digitalagent.prompts.default import sva_v3 as prompts
     from orby.digitalagent.agent.utils import prompt_to_messages
 
