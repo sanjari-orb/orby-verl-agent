@@ -276,7 +276,7 @@ pip install protobuf==3.20.*
 
 **Run agent with the subtask env (example):**
 ```bash
-. examples/grpo_trainer/run_subtask.sh
+. examples/ppo_trainer/run_subtask.sh
 ```
 
 
