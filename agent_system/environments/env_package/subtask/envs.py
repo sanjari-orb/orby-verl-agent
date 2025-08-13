@@ -474,6 +474,9 @@ class _SubtaskWorkerImpl:
         """Execute a step in the environment without timeout (timeout handled at process level)."""
         if self.env is None:
             raise RuntimeError("Environment not initialized. Call reset() first.")
+
+        if action is None:
+            print(f'Got None action for {self.current_env_name}')
         
         try:
             # Execute env.step() - timeout is handled at the process level

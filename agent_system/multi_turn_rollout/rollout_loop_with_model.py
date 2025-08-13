@@ -419,38 +419,50 @@ class TrajectoryCollectorWithModel:
             executor_indices = []
 
             for i, rm_response in enumerate(rm_responses):
-                # Parse reward model response
-                parsed_rm_response = self._parse_reward_model_response(rm_response)
-                should_end_batch.append(parsed_rm_response.should_end)
+                try:
+                    # Parse reward model response
+                    parsed_rm_response = self._parse_reward_model_response(rm_response)
+                    should_end_batch.append(parsed_rm_response.should_end)
 
-                if parsed_rm_response.should_end:
-                    # Use reward model response to create final action
-                    final_action = self._create_action_from_reward_model_response(
-                        parsed_rm_response
-                    )
-                    actions.append(final_action)
-                else:
-                    try:
-                        # Parse executor response to extract thinking and action
-                        parsed_executor_response = self._parse_model_response(
-                            executor_responses[i]
-                        )
-                        # Convert parsed action to BrowserGym format
-                        executor_action = self._convert_response_to_browsergym_action(
+                    if parsed_rm_response.should_end:
+                        # Use reward model response to create final action
+                        try:
+                            final_action = self._create_action_from_reward_model_response(
+                                parsed_rm_response
+                            )
+                        except:
+                            print(f"Parse RM final action error: {parsed_rm_response}")
+                            final_action = None
+
+                        actions.append(final_action)
+                    else:
+                        try:
+                            # Parse executor response to extract thinking and action
+                            parsed_executor_response = self._parse_model_response(
+                                executor_responses[i]
+                            )
+                            # Convert parsed action to BrowserGym format
+                            executor_action = self._convert_response_to_browsergym_action(
+                                parsed_executor_response.action
+                            )
+                        except:
+                            print(f"Parse executor response error: {executor_responses[i]}")
+                            parsed_executor_response = ExecutorResponse(thinking=None, action=None)
+                            executor_action = None
+
+                        actions.append(executor_action)
+
+                        # Store executor data for history update (only for executor responses)
+                        executor_thinking_list.append(parsed_executor_response.thinking)
+                        executor_action_list.append(
                             parsed_executor_response.action
-                        )
-                    except:
-                        print(f"Parse executor response error: {executor_response[i]}")
-                        executor_action = None
-
-                    actions.append(executor_action)
-
-                    # Store executor data for history update (only for executor responses)
-                    executor_thinking_list.append(parsed_executor_response.thinking)
-                    executor_action_list.append(
-                        parsed_executor_response.action
-                    )  # Use original action string, not converted
-                    executor_indices.append(i)
+                        )  # Use original action string, not converted
+                        executor_indices.append(i)
+                except:
+                    actions.append(None)
+                    executor_thinking_list.append(None)
+                    executor_action_list.append(None)
+                    print(f"Parse reward model response error: {rm_response}")
 
             # Update prompt builders history only for executor responses
             # Create full-sized lists with empty strings for non-executor responses
@@ -471,6 +483,8 @@ class TrajectoryCollectorWithModel:
 
             next_obs, rewards, dones, infos = envs.step(actions)
 
+            print('!!!!!!!', infos)
+            
             if len(rewards.shape) == 2:
                 rewards = rewards.squeeze(1)
             if len(dones.shape) == 2:
@@ -494,9 +508,7 @@ class TrajectoryCollectorWithModel:
             rm_batch.non_tensor_batch["active_masks"] = torch_to_numpy(
                 active_masks, is_object=True
             )
-            rm_batch.non_tensor_batch["is_action_valid"] = np.ones(
-                batch_size, dtype=bool
-            )  # Reward model always valid
+            rm_batch.non_tensor_batch["is_action_valid"] = action_validity
             rm_batch.non_tensor_batch["step_type"] = ["reward_model"] * batch_size
             rm_batch = rm_batch.union(rm_batch_output)
 
@@ -567,6 +579,7 @@ class TrajectoryCollectorWithModel:
             reward_model_dones = np.array(should_end_batch, dtype=bool)
             is_done = np.logical_or(is_done, dones)
             is_done = np.logical_or(is_done, reward_model_dones)
+            is_done = np.logical_or(is_done, np.logical_not(action_validity))
 
             # Update observations for next step
             obs = next_obs
@@ -577,7 +590,8 @@ class TrajectoryCollectorWithModel:
             print('Episode length', episode_lengths)
             print("Env done", dones)
             print("RM done", reward_model_dones)
-            print("Either done", dones)
+            print("Action invalid", np.logical_not(action_validity))
+            print("Final done", dones)
 
             # Break if all environments are done
             if is_done.all():
