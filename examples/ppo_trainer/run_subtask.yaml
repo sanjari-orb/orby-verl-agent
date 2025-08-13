@@ -40,6 +40,7 @@ command: |
   git clone git@github.com:ligang-orby/verl-agent.git
 
   # Install digital-agent
+  apt update
   apt install -y protobuf-compiler
   cd digital-agent/
   pip install -r requirements.txt
@@ -64,16 +65,17 @@ command: |
 
   # Clear debug folder
   if [ "$NODE_RANK" == "0" ]; then
+    apt install -y awscli
     aws s3 rm --recursive $DEBUG_DIR
   fi
 
-  # Use data preparation to indicate the modality and the data size.
+  # Prepare data; each "data point" is a subtask
   python3 -m examples.data_preprocess.prepare_subtask \
     --train_data_size 16 \
     --val_data_size 16
 
   # Start ray cluster and wait for all nodes
-  bash scripts/run_ray.sh
+  bash scripts/run_ray.sh $NUM_NODES
 
   ray status
   if [ "$NODE_RANK" = "0" ]; then
