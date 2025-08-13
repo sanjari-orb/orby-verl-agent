@@ -262,7 +262,7 @@ pip install -r requirements.txt
 . scripts/setup_browsergym.sh
 playwright install-deps
 playwright install
-cd -
+cd ..
 
 # Install verl-agent
 cd verl-agent/
