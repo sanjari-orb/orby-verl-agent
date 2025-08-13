@@ -23,14 +23,8 @@ from verl.utils.hdfs_io import copy, makedirs
 import argparse
 
 exp_10_set = [
-    'browsergym/subtaskbench.online.105',
-    'browsergym/subtaskbench.online.149',
-    'browsergym/subtaskbench.online.195',
-    'browsergym/subtaskbench.online.224',
-    'browsergym/subtaskbench.online.34',
     'browsergym/subtaskbench.online.9',
     'browsergym/subtaskbench.online.115',
-    'browsergym/subtaskbench.online.125',
     'browsergym/subtaskbench.online.128',
     'browsergym/subtaskbench.online.129',
     'browsergym/subtaskbench.online.179',

@@ -377,6 +377,10 @@ class _SubtaskWorkerImpl:
         self.server_handler = None
         self.current_env_name = None
         self._rng = np.random.RandomState(seed)
+        
+        # Store last observation and info for None action handling
+        self.last_obs = None
+        self.last_info = None
 
         # Default viewport configuration
         self.viewport_config = {
@@ -466,6 +470,10 @@ class _SubtaskWorkerImpl:
         info = dict(info or {})
         info["goal"] = obs.get("goal", "")
         info["env_name"] = env_name
+        
+        # Store last obs and info
+        self.last_obs = obs
+        self.last_info = info
 
         # Return raw observation
         return obs, info
@@ -476,7 +484,12 @@ class _SubtaskWorkerImpl:
             raise RuntimeError("Environment not initialized. Call reset() first.")
 
         if action is None:
-            print(f'Got None action for {self.current_env_name}')
+            print(f'Got None action for {self.current_env_name}, returning last obs/info')
+            # Return the last observation and info when action is None
+            if self.last_obs is not None and self.last_info is not None:
+                return self.last_obs, 0.0, False, self.last_info
+            else:
+                raise RuntimeError("No previous observation available for None action")
         
         try:
             # Execute env.step() - timeout is handled at the process level
@@ -504,6 +517,10 @@ class _SubtaskWorkerImpl:
             # Task still ongoing.
             info["won"] = False
             reward = 0.0
+        
+        # Store last obs and info for potential None action handling
+        self.last_obs = obs
+        self.last_info = info
 
         # Return raw observation
         return obs, reward, done, info
@@ -526,6 +543,9 @@ class _SubtaskWorkerImpl:
             self.env = None
 
         self.current_env_name = None
+        # Clear last obs/info when cleaning up
+        self.last_obs = None
+        self.last_info = None
 
     def close(self):
         """Close the worker and clean up resources."""

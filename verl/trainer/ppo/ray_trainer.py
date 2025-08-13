@@ -712,13 +712,16 @@ class RayPPOTrainer:
     def _multi_turn_loop_with_timeout(self, gen_batch, actor_rollout_wg, is_train=True):
         """Execute multi_turn_loop with timeout protection and environment recreation."""        
         # Loop over max consecutive timeouts instead of using recursion
+        mode = "train" if is_train else "val"
+
         for attempt in range(self._max_consecutive_timeouts):
             try:
                 # Extract env_names from extra_info if available
                 # Try to get extra_info from the batch
                 extra_info_list = gen_batch.non_tensor_batch.get('extra_info', [])
                 env_names = [info.get('env_name') for info in extra_info_list]
-
+                
+                print(f'[{mode}] Multi-turn loop envs:', env_names)
                 # Recreate environments after timeout/error
                 try:
                     if is_train:
@@ -733,7 +736,6 @@ class RayPPOTrainer:
                 # Execute multi-turn loop with timeout protection
                 debug_dir = getattr(self.config.data, 'debug_dir', None)
                 if debug_dir is not None:
-                    mode = "train" if is_train else "val"
                     debug_dir = os.path.join(debug_dir, f"{mode}/step_{self.global_steps}")
                 result = self.traj_collector.multi_turn_loop(
                     gen_batch=gen_batch,
@@ -752,6 +754,10 @@ class RayPPOTrainer:
                 return result
                 
             except (TimeoutError, Exception) as e:
+                import traceback
+                print(f"Exception caught at line 754: {e}")
+                print("Call trace:")
+                traceback.print_exc()
                 timeout_type = "training" if is_train else "validation"
                 
                 # Check if it's a timeout error from SubtaskWorker

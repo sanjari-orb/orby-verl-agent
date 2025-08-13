@@ -331,7 +331,6 @@ class TrajectoryCollectorWithModel:
         # Initial observations from the environment
         obs, infos = envs.reset()
         goals = [o.get("goal", None) for o in obs]
-        print("Resetting envs with the goals:", goals)
 
         # Initialize trajectory collection
         lenght_obs = len(obs)
@@ -483,8 +482,6 @@ class TrajectoryCollectorWithModel:
 
             next_obs, rewards, dones, infos = envs.step(actions)
 
-            print('!!!!!!!', infos)
-            
             if len(rewards.shape) == 2:
                 rewards = rewards.squeeze(1)
             if len(dones.shape) == 2:
