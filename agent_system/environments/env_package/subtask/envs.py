@@ -494,6 +494,7 @@ class _SubtaskWorkerImpl:
         info = dict(info or {})
         info["terminated"] = terminated
         info["truncated"] = truncated
+        info["env_name"] = self.current_env_name
         
         # Normalize reward - subtask environments typically return 0 or 1
         if reward > 0:

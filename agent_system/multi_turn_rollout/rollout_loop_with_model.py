@@ -617,7 +617,8 @@ class TrajectoryCollectorWithModel:
                 goals=goals,
                 traj_uid=traj_uid,
                 debug_dir=debug_dir,
-                batch_size=batch_size
+                batch_size=batch_size,
+                total_infos=total_infos
             )
 
         return total_batch_list, episode_rewards, episode_lengths, success, traj_uid
@@ -999,7 +1000,8 @@ class TrajectoryCollectorWithModel:
         goals: List[str],
         traj_uid: np.ndarray,
         debug_dir: str,
-        batch_size: int
+        batch_size: int,
+        total_infos: List[List[Dict]]
     ):
         """Save trajectory data proto files for each environment using multithreading.
         
@@ -1039,8 +1041,11 @@ class TrajectoryCollectorWithModel:
             tasks.append(("pb", trajectory_data_list[i], pb_file_path))
             
             # Prepare JSON data
+            # Get env_name from the first available info for this environment index
+            env_name = total_infos[i][0]['env_name']
+            
             debugging_data_row = {
-                "example": f"env_{i}",
+                "example": env_name,
                 "goal": goals[i] if i < len(goals) and goals[i] else "",
                 "reward": float(episode_rewards[i]),
                 "success": bool(episode_rewards[i] > 0),

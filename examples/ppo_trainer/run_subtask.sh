@@ -6,7 +6,7 @@ ENGINE=${1:-vllm}
 pkill chrome
 
 # Clear debug folder
-DEBUG_DIR=s3://orby-llm/debug_output/test_ppo_8
+DEBUG_DIR=s3://orby-llm/debug_output/test_ppo_9
 aws s3 rm --recursive $DEBUG_DIR
 
 # Environment and training parameters

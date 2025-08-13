@@ -22,6 +22,23 @@ import pandas as pd
 from verl.utils.hdfs_io import copy, makedirs
 import argparse
 
+exp_10_set = [
+    'browsergym/subtaskbench.online.105',
+    'browsergym/subtaskbench.online.149',
+    'browsergym/subtaskbench.online.195',
+    'browsergym/subtaskbench.online.224',
+    'browsergym/subtaskbench.online.34',
+    'browsergym/subtaskbench.online.9',
+    'browsergym/subtaskbench.online.115',
+    'browsergym/subtaskbench.online.125',
+    'browsergym/subtaskbench.online.128',
+    'browsergym/subtaskbench.online.129',
+    'browsergym/subtaskbench.online.179',
+    'browsergym/subtaskbench.online.231',
+    'browsergym/subtaskbench.online.44',
+    'browsergym/subtaskbench.online.61',
+]
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--local_dir', default='~/data/verl-agent/subtask/')
@@ -33,11 +50,11 @@ if __name__ == '__main__':
 
     def create_subtask_data(start_idx, size, split):
         data_list = []
-        ids = [i for i in range(239) if (i >= 90 and i <= 97) or (i >= 75 and i <= 82)]
-        print(ids)
-        for idx in ids:
-            env_name = f"browsergym/subtaskbench.online.{idx}"
-            
+        #ids = [i for i in range(239) if (i >= 90 and i <= 97) or (i >= 75 and i <= 82)]
+        #print(ids)
+        for idx, env_name in enumerate(exp_10_set):
+            #env_name = f"browsergym/subtaskbench.online.{idx}"
+
             data = {
                 "data_source": "subtask",
                 "prompt": [{
