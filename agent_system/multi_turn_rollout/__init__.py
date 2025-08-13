@@ -14,4 +14,5 @@
 # limitations under the License.
 
 from .rollout_loop import TrajectoryCollector
+from .rollout_loop_with_model import TrajectoryCollectorWithModel
 from .utils import adjust_batch

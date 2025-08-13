@@ -15,13 +15,18 @@
 
 from typing import List, Tuple, Dict, Union, Any
 from collections import defaultdict
+import re
 import torch
 import numpy as np
 from functools import partial
 import os
+import logging
+
 from agent_system.environments.prompts import *
 from agent_system.environments.base import EnvironmentManagerBase, to_numpy
 from agent_system.memory import SimpleMemory
+
+logger = logging.getLogger(__name__)
 
 def parse_gamefile(infos):
     gamefile = []
@@ -510,6 +515,35 @@ class AppWorldEnvironmentManager(EnvironmentManagerBase):
                 postprocess_text_obs.append(obs)
         return postprocess_text_obs
 
+
+class SubtaskEnvironmentManager(EnvironmentManagerBase):
+    def __init__(self, envs, projection_f, config):
+        super().__init__(envs, projection_f, config)
+        
+    def reset(self):
+        raw_obs, infos = self.envs.reset()
+        
+        # Extract tasks/goals from the environment info
+        self.tasks = []
+        for info in infos:
+            goal = info.get('goal', '')
+            env_name = info.get('env_name', 'subtask')
+            self.tasks.append(f"{env_name}: {goal}" if goal else env_name)
+        
+        # Return raw observations directly
+        return raw_obs, infos
+    
+    def step(self, text_actions: List[Any]):
+        """Execute step and return raw observations."""
+        # Parse agent responses and update response history
+        raw_obs, rewards, dones, infos = self.envs.step(text_actions)
+        # Return raw observations directly
+        rewards = to_numpy(rewards)
+        dones = to_numpy(dones)
+        
+        return raw_obs, rewards, dones, infos
+    
+
 def make_envs(config):
     """
     Create enviroments 
@@ -594,6 +628,101 @@ def make_envs(config):
         envs = AppWorldEnvironmentManager(_envs, projection_f, config)
         val_envs = AppWorldEnvironmentManager(_val_envs, projection_f, config)
         return envs, val_envs
+    elif "subtask" in config.env.env_name.lower():
+        from agent_system.environments.env_package.subtask import build_subtask_envs
+        
+        env_kwargs = {
+            'headless': config.env.env_kwargs.get('headless', True),
+            'viewport_width': config.env.env_kwargs.get('viewport_width', 1280),
+            'viewport_height': config.env.env_kwargs.get('viewport_height', 720),
+            'allow_multiple_actions': config.env.env_kwargs.get('allow_multiple_actions', True),
+            'static_port': config.env.env_kwargs.get('static_port', 3000)
+        }
+        
+        _envs = build_subtask_envs(
+            seed=config.env.seed,
+            env_num=config.data.train_batch_size,
+            group_n=group_n,
+            is_train=True,
+            env_kwargs=env_kwargs
+        )
+        
+        _val_envs = build_subtask_envs(
+            seed=config.env.seed + 1000,
+            env_num=config.data.val_batch_size,
+            group_n=1,
+            is_train=False,
+            env_kwargs=env_kwargs
+        )
+        
+        envs = SubtaskEnvironmentManager(_envs, None, config)
+        val_envs = SubtaskEnvironmentManager(_val_envs, None, config)
+        return envs, val_envs
     else:
         print("Environment not supported")
         exit(1)
+
+
+def make_training_envs(config, env_names=None):
+    """
+    Create only training environments for subtask environment
+    """
+    if "subtask" not in config.env.env_name.lower():
+        raise ValueError("make_training_envs currently only supports subtask environments")
+    
+    # check if config.env.rollout.n is an integer
+    if not isinstance(config.env.rollout.n, int):
+        raise ValueError("config.env.rollout.n should be an integer")
+    group_n = config.env.rollout.n if config.env.rollout.n > 0 else 1
+    
+    from agent_system.environments.env_package.subtask import build_subtask_envs
+    
+    env_kwargs = {
+        'headless': config.env.env_kwargs.get('headless', True),
+        'viewport_width': config.env.env_kwargs.get('viewport_width', 1280),
+        'viewport_height': config.env.env_kwargs.get('viewport_height', 720),
+        'allow_multiple_actions': config.env.env_kwargs.get('allow_multiple_actions', True),
+        'static_port': config.env.env_kwargs.get('static_port', 3000)
+    }
+    
+    _envs = build_subtask_envs(
+        seed=config.env.seed,
+        env_num=config.data.train_batch_size,
+        group_n=group_n,
+        is_train=True,
+        env_kwargs=env_kwargs,
+        env_names=env_names
+    )
+    
+    envs = SubtaskEnvironmentManager(_envs, None, config)
+    return envs
+
+
+def make_val_envs(config, env_names=None):
+    """
+    Create only validation environments for subtask environment
+    """
+    if "subtask" not in config.env.env_name.lower():
+        raise ValueError("make_val_envs currently only supports subtask environments")
+    
+    from agent_system.environments.env_package.subtask import build_subtask_envs
+    
+    env_kwargs = {
+        'headless': config.env.env_kwargs.get('headless', True),
+        'viewport_width': config.env.env_kwargs.get('viewport_width', 1280),
+        'viewport_height': config.env.env_kwargs.get('viewport_height', 720),
+        'allow_multiple_actions': config.env.env_kwargs.get('allow_multiple_actions', True),
+        'static_port': config.env.env_kwargs.get('static_port', 3000)
+    }
+    
+    _val_envs = build_subtask_envs(
+        seed=config.env.seed + 1000,
+        env_num=config.data.val_batch_size,
+        group_n=1,
+        is_train=False,
+        env_kwargs=env_kwargs,
+        env_names=env_names
+    )
+    
+    val_envs = SubtaskEnvironmentManager(_val_envs, None, config)
+    return val_envs

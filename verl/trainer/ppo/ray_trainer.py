@@ -21,6 +21,7 @@ This trainer supports model-agonistic model initialization with huggingface
 import json
 import os
 import uuid
+import time
 from collections import defaultdict
 from contextlib import contextmanager
 from copy import deepcopy
@@ -62,7 +63,8 @@ from verl.utils.tracking import ValidationGenerationsLogger
 from verl.workers.rollout.async_server import AsyncLLMServerManager
 from gigpo import core_gigpo
 
-from agent_system.multi_turn_rollout import TrajectoryCollector, adjust_batch
+from agent_system.multi_turn_rollout import TrajectoryCollector, adjust_batch, TrajectoryCollectorWithModel
+
 
 WorkerType = Type[Worker]
 
@@ -403,7 +405,7 @@ class RayPPOTrainer:
         collate_fn=None,
         train_sampler: Optional[Sampler] = None,
         device_name="cuda",
-        traj_collector: TrajectoryCollector = None,
+        traj_collector: TrajectoryCollector | TrajectoryCollectorWithModel = None,
         envs=None,
         val_envs=None,
     ):
@@ -432,6 +434,15 @@ class RayPPOTrainer:
         self.device_name = device_name
         self.validation_generations_logger = ValidationGenerationsLogger()
 
+        # Store config for environment recreation
+        self._env_config = config
+        self._rng = np.random.default_rng(config.env.seed)
+        
+        # Timeout tracking
+        self._consecutive_training_timeouts = 0
+        self._consecutive_validation_timeouts = 0
+        self._max_consecutive_timeouts = 3
+        
         # if ref_in_actor is True, the reference policy will be actor without lora applied
         self.ref_in_actor = config.actor_rollout_ref.model.get('lora_rank', 0) > 0
 
@@ -543,7 +554,7 @@ class RayPPOTrainer:
 
         # critic
         if self.use_critic and not config.critic.use_dynamic_bsz:
-            assert config.data.train_batch_size >= config.critic.ppo_mini_batch_size
+            #assert config.data.train_batch_size >= config.critic.ppo_mini_batch_size
             sp_size = config.critic.get("ulysses_sequence_parallel_size", 1)
             if config.critic.ppo_micro_batch_size is not None:
                 assert config.critic.ppo_mini_batch_size % config.critic.ppo_micro_batch_size == 0
@@ -636,6 +647,147 @@ class RayPPOTrainer:
         except Exception as e:
             print(f"Warning: Could not set total_training_steps in config. Structure missing? Error: {e}")
 
+    def _close_and_recreate_training_environments(self, forced=False, env_names=None):
+        """Close current training environments and create new ones.
+        
+        Args:
+            forced (bool): If True, forcefully kill Ray workers without waiting for graceful shutdown.
+            env_names (list): Optional list of environment names for subtask environments.
+        """
+        # Close existing training environments
+        if self.envs is not None:
+            try:
+                self.envs.envs.close(forced=forced)
+            except Exception as e:
+                print(f"Warning: Error closing training environments: {e}")
+        
+        # Recreate environments
+        try:
+            # Use separate function for subtask environments, fallback to make_envs for others
+            if "subtask" in self._env_config.env.env_name.lower():
+                from agent_system.environments.env_manager import make_training_envs
+                self._env_config.env.seed = int(self._rng.integers(1000))
+                self.envs = make_training_envs(self._env_config, env_names=env_names)
+            else:
+                from agent_system.environments import make_envs
+                self._env_config.env.seed = int(self._rng.integers(1000))
+                self.envs, _ = make_envs(self._env_config)
+            print("Successfully recreated training environments after multiturn rollout")
+        except Exception as e:
+            print(f"Error recreating training environments: {e}")
+            # Keep original environments if recreation fails
+            pass
+    
+    def _close_and_recreate_validation_environments(self, forced=False, env_names=None):
+        """Close current validation environments and create new ones.
+        
+        Args:
+            forced (bool): If True, forcefully kill Ray workers without waiting for graceful shutdown.
+            env_names (list): Optional list of environment names for subtask environments.
+        """
+        # Close existing validation environments
+        if self.val_envs is not None:
+            try:
+                self.val_envs.envs.close(forced=forced)
+            except Exception as e:
+                print(f"Warning: Error closing validation environments: {e}")
+        
+        # Recreate environments
+        try:
+            # Use separate function for subtask environments, fallback to make_envs for others
+            if "subtask" in self._env_config.env.env_name.lower():
+                from agent_system.environments.env_manager import make_val_envs
+                self._env_config.env.seed = int(self._rng.integers(1000))
+                self.val_envs = make_val_envs(self._env_config, env_names=env_names)
+            else:
+                from agent_system.environments import make_envs
+                self._env_config.env.seed = int(self._rng.integers(1000))
+                _, self.val_envs = make_envs(self._env_config)
+            print("Successfully recreated validation environments after multiturn rollout")
+        except Exception as e:
+            print(f"Error recreating validation environments: {e}")
+            # Keep original environments if recreation fails
+            pass
+    
+    def _multi_turn_loop_with_timeout(self, gen_batch, actor_rollout_wg, is_train=True, timing_raw=None):
+        """Execute multi_turn_loop with timeout protection and environment recreation."""        
+        # Loop over max consecutive timeouts instead of using recursion
+        mode = "train" if is_train else "val"
+
+        for attempt in range(self._max_consecutive_timeouts):
+            try:
+                # Extract env_names from extra_info if available
+                # Try to get extra_info from the batch
+                extra_info_list = gen_batch.non_tensor_batch.get('extra_info', [])
+                env_names = [info.get('env_name') for info in extra_info_list]
+                
+                print(f'[{mode}] Multi-turn loop envs:', env_names)
+                # Recreate environments after timeout/error
+                try:
+                    if is_train:
+                        self._close_and_recreate_training_environments(forced=True, env_names=env_names)
+                    else:
+                        self._close_and_recreate_validation_environments(forced=True, env_names=env_names)
+                except Exception as recreate_error:
+                    print(f"Warning: Error recreating {timeout_type} environments: {recreate_error}")
+
+                envs = self.envs if is_train else self.val_envs
+                
+                # Execute multi-turn loop with timeout protection
+                debug_dir = getattr(self.config.data, 'debug_dir', None)
+                if debug_dir is not None:
+                    debug_dir = os.path.join(debug_dir, f"{mode}/step_{self.global_steps}")
+                result = self.traj_collector.multi_turn_loop(
+                    gen_batch=gen_batch,
+                    actor_rollout_wg=actor_rollout_wg,
+                    envs=envs,
+                    is_train=is_train,
+                    debug_dir=debug_dir,
+                    timing_raw=timing_raw
+                )
+                    
+                # Reset consecutive timeout counter on success
+                if is_train:
+                    self._consecutive_training_timeouts = 0
+                else:
+                    self._consecutive_validation_timeouts = 0
+                    
+                return result
+                
+            except (TimeoutError, Exception) as e:
+                import traceback
+                print(f"Exception caught at line 754: {e}")
+                print("Call trace:")
+                traceback.print_exc()
+                timeout_type = "training" if is_train else "validation"
+                
+                # Check if it's a timeout error from SubtaskWorker
+                is_timeout = isinstance(e, TimeoutError) or "timeout" in str(e).lower()
+                
+                if is_timeout:
+                    print(f"Timeout during {timeout_type} multi-turn loop: {e}")
+                else:
+                    print(f"Error during {timeout_type} multi-turn loop: {e}")
+                
+                # Increment consecutive timeout counter
+                if is_train:
+                    self._consecutive_training_timeouts += 1
+                    consecutive_count = self._consecutive_training_timeouts
+                    print(f"Training multi-turn loop error #{consecutive_count}: {e}")
+                else:
+                    self._consecutive_validation_timeouts += 1
+                    consecutive_count = self._consecutive_validation_timeouts  
+                    print(f"Validation multi-turn loop error #{consecutive_count}: {e}")
+                                
+                # Check if this was the last attempt
+                if attempt >= self._max_consecutive_timeouts - 1:
+                    error_msg = f"Exceeded maximum consecutive {timeout_type} errors ({self._max_consecutive_timeouts}). Crashing program."
+                    print(error_msg)
+                    raise RuntimeError(error_msg)
+                
+                # Print retry message for non-final attempts
+                print(f"Retrying {timeout_type} multi-turn loop with recreated environments... (attempt {attempt + 2}/{self._max_consecutive_timeouts})")
+
     def _dump_generations(self, inputs, outputs, scores, reward_extra_infos_dict, dump_path):
         """Dump rollout/validation samples as JSONL."""
         os.makedirs(dump_path, exist_ok=True)
@@ -667,8 +819,6 @@ class RayPPOTrainer:
 
         if generations_to_log == 0:
             return
-
-        import numpy as np
 
         # Create tuples of (input, output, score) and sort by input text
         samples = list(zip(inputs, outputs, scores))
@@ -711,13 +861,14 @@ class RayPPOTrainer:
             sample_inputs.extend(input_texts)
 
             batch_keys_to_pop = ["input_ids", "attention_mask", "position_ids"]
-            non_tensor_batch_keys_to_pop = ["raw_prompt_ids", "data_source"]
+            non_tensor_batch_keys_to_pop = ["raw_prompt_ids", "data_source", "extra_info"]
             if "multi_modal_data" in test_batch.non_tensor_batch:
                 non_tensor_batch_keys_to_pop.append("multi_modal_data")
             if "raw_prompt" in test_batch.non_tensor_batch:
                 non_tensor_batch_keys_to_pop.append("raw_prompt")
             if "tools_kwargs" in test_batch.non_tensor_batch:
                 non_tensor_batch_keys_to_pop.append("tools_kwargs")
+
             test_gen_batch = test_batch.pop(
                 batch_keys=batch_keys_to_pop,
                 non_tensor_batch_keys=non_tensor_batch_keys_to_pop,
@@ -740,12 +891,12 @@ class RayPPOTrainer:
             # test_output_gen_batch = unpad_dataproto(test_output_gen_batch_padded, pad_size=pad_size)
 
             ################ agent-environment loop ###############
-            test_output_gen_batch = self.traj_collector.multi_turn_loop(
-                                                    gen_batch=test_gen_batch,
-                                                    actor_rollout_wg=self.actor_rollout_wg,
-                                                    envs=self.val_envs,
-                                                    is_train=False,
-                                                    )
+            test_output_gen_batch = self._multi_turn_loop_with_timeout(
+                gen_batch=test_gen_batch,
+                actor_rollout_wg=self.actor_rollout_wg,
+                is_train=False
+            )
+
             print('validation generation end')
             del test_batch
             test_batch = test_output_gen_batch
@@ -774,6 +925,7 @@ class RayPPOTrainer:
                     # all success_rate should be the same
                     for i in range(1, len(test_batch.non_tensor_batch[k])):
                         assert test_batch.non_tensor_batch[k][0] == test_batch.non_tensor_batch[k][i], f'not all success_rate are the same, 0: {test_batch.non_tensor_batch[k][0]}, {i}: {test_batch.non_tensor_batch[k][i]}'
+
 
         self._maybe_log_val_generations(inputs=sample_inputs, outputs=sample_outputs, scores=sample_scores)
 
@@ -1025,7 +1177,7 @@ class RayPPOTrainer:
 
                 # pop those keys for generation
                 batch_keys_to_pop = ["input_ids", "attention_mask", "position_ids"]
-                non_tensor_batch_keys_to_pop = ["raw_prompt_ids", "data_source"]
+                non_tensor_batch_keys_to_pop = ["raw_prompt_ids", "data_source", "extra_info"]
                 if "multi_modal_data" in batch.non_tensor_batch:
                     non_tensor_batch_keys_to_pop.append("multi_modal_data")
                 if "raw_prompt" in batch.non_tensor_batch:
@@ -1050,12 +1202,13 @@ class RayPPOTrainer:
                         #     self.async_rollout_manager.sleep()
 
                         ################ agent-environment loop ###############
-                        gen_batch_output = self.traj_collector.multi_turn_loop(
-                                                                gen_batch=gen_batch,
-                                                                actor_rollout_wg=self.actor_rollout_wg,
-                                                                envs=self.envs,
-                                                                is_train=True,
-                                                                )
+                        gen_batch_output = self._multi_turn_loop_with_timeout(
+                            gen_batch=gen_batch,
+                            actor_rollout_wg=self.actor_rollout_wg,
+                            is_train=True,
+                            timing_raw=timing_raw
+                        )
+                        
                     if self.config.algorithm.adv_estimator == AdvantageEstimator.REMAX:
                         with _timer("gen_max", timing_raw):
                             gen_baseline_batch = deepcopy(gen_batch)
@@ -1085,7 +1238,7 @@ class RayPPOTrainer:
                             gamma=self.config.algorithm.gamma
                         )
                         batch.batch['step_rewards'] = step_rewards_tensor
-                    
+
                     batch = adjust_batch(self.config, batch)
 
                     batch.batch["response_mask"] = compute_response_mask(batch)
@@ -1240,6 +1393,7 @@ class RayPPOTrainer:
                     if self.val_reward_fn is not None and self.config.trainer.test_freq > 0 and (is_last_step or self.global_steps % self.config.trainer.test_freq == 0):
                         with _timer("testing", timing_raw):
                             val_metrics: dict = self._validate()
+                            logger.log(data=val_metrics, step=self.global_steps)
                             if is_last_step:
                                 last_val_metrics = val_metrics
                         metrics.update(val_metrics)

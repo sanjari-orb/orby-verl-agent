@@ -40,7 +40,7 @@ Unlike prior approaches that simply concatenate full interaction histories, `ver
 | **Model Support**        | ✅ Qwen3<br>✅ Qwen2.5<br>✅ Qwen2.5-VL<br>✅ LLaMA3.1<br>and more |
 | **Modality**             | ✅ Text-only<br>✅ Text + Image (multi-modal) |
 | **Lightweight Training** | ✅ Supports LoRA training |
-| **Environments**         | ✅ ALFWorld<br>✅ Sokoban<br>✅ Gym Cards<br>✅ WebShop<br>🧪 AppWorld (experimental) |
+| **Environments**         | ✅ ALFWorld<br>✅ Sokoban<br>✅ Gym Cards<br>✅ WebShop<br>✅ Subtask<br>🧪 AppWorld (experimental) |
 | **RL Algorithms**        | ✅ GiGPO<br>✅ GRPO<br>✅ PPO<br>✅ DAPO<br>✅ RLOO<br>✅ REINFORCE++<br>✅ Dynamic sampling & clip-higher supported <br> and more |
 | **Prompt-based Agent**   | ✅ GPT-4o prompt-based agent  |
 
@@ -62,6 +62,7 @@ Unlike prior approaches that simply concatenate full interaction histories, `ver
     - [3. Sokoban](#3-sokoban)  
     - [4. Gym Cards](#4-gym-cards)  
     - [5. AppWorld (Experimental)](#5-appworld-experimental)  
+    - [6. Subtask](#6-subtask)  
 - [Run Examples](#run-examples)  
   - [RL Training](#rl-training)  
     - [1. GiGPO](#1-gigpo)  
@@ -115,7 +116,7 @@ Unlike prior approaches that simply concatenate full interaction histories, `ver
 
 - **Rich Suite of Environments**
   
-  `verl-agent` offers a diverse set of interactive environments including embodied AI environments like [ALFWorld](https://github.com/alfworld/alfworld), visual games such as [Sokoban](https://github.com/mpSchrader/gym-sokoban) and [Gym Cards](https://github.com/RL4VLM/RL4VLM/blob/main/gym-cards/README.md), and digital interface control tasks like [WebShop](https://github.com/princeton-nlp/WebShop) and [AppWorld](https://github.com/stonybrooknlp/appworld/) (experimental). 
+  `verl-agent` offers a diverse set of interactive environments including embodied AI environments like [ALFWorld](https://github.com/alfworld/alfworld), visual games such as [Sokoban](https://github.com/mpSchrader/gym-sokoban) and [Gym Cards](https://github.com/RL4VLM/RL4VLM/blob/main/gym-cards/README.md), and digital interface control tasks like [WebShop](https://github.com/princeton-nlp/WebShop), [Subtask](https://github.com/orby-ai-engineering/subtask_benchmark), and [AppWorld](https://github.com/stonybrooknlp/appworld/) (experimental). 
 
 - **Diverse RL Algorithms**
 
@@ -239,6 +240,45 @@ conda activate appworld
 pip install git+https://github.com/StonyBrookNLP/appworld.git
 appworld install
 appworld download data
+```
+
+---
+### 6. Subtask
+
+Create an interactive instance with the default docker image. Before starting, you might need to install conda following https://docs.conda.io/projects/conda/en/stable/user-guide/install/rpm-debian.html (use the instruction for Debian-based Linux).
+
+```bash
+git clone --recursive git@github.com:orby-ai-engineering/digital-agent.git
+git clone git@github.com:ligang-orby/verl-agent.git
+
+# Create conda env
+conda create -n verl-agent-subtask python=3.12 -y
+conda activate verl-agent-subtask
+
+# Install digital-agent
+apt install -y protobuf-compiler
+cd digital-agent/
+pip install -r requirements.txt
+. scripts/setup_browsergym.sh
+playwright install-deps
+playwright install
+cd ..
+
+# Install verl-agent
+cd verl-agent/
+pip install -e .
+pip install -U vllm==0.8.5
+pip install -U transformers==4.51.1
+pip install flash_attn==2.7.4.post1
+# Somehow we need to install this version of protobuf
+pip install protobuf==3.20.*
+# Switch to the subtask branch
+git switch subtask
+```
+
+**Run agent with the subtask env (example):**
+```bash
+. examples/grpo_trainer/run_subtask.sh
 ```
 
 

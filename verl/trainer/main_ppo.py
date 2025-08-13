@@ -57,8 +57,8 @@ class TaskRunner:
         # download the checkpoint from hdfs
         local_path = copy_to_local(config.actor_rollout_ref.model.path, use_shm=config.actor_rollout_ref.model.get("use_shm", False))
 
-        from agent_system.environments import make_envs
-        envs, val_envs = make_envs(config)
+        #from agent_system.environments import make_envs
+        #envs, val_envs = make_envs(config)
 
         # instantiate tokenizer
         from verl.utils import hf_processor, hf_tokenizer
@@ -148,8 +148,8 @@ class TaskRunner:
 
         assert config.actor_rollout_ref.rollout.n == 1, "In verl, actor_rollout_ref.rollout.n>1 is for GRPO. In verl+env, we keep n=1, and achieve GRPO by env.rollout.n"
 
-        from agent_system.multi_turn_rollout import TrajectoryCollector
-        traj_collector = TrajectoryCollector(config=config, tokenizer=tokenizer, processor=processor)
+        from agent_system.multi_turn_rollout import TrajectoryCollector, TrajectoryCollectorWithModel
+        traj_collector = TrajectoryCollectorWithModel(config=config, tokenizer=tokenizer, processor=processor)
 
         from verl.utils.dataset.rl_dataset import collate_fn
 
@@ -171,8 +171,8 @@ class TaskRunner:
             train_sampler=train_sampler,
             device_name=config.trainer.device,
             traj_collector=traj_collector,
-            envs=envs,
-            val_envs=val_envs,
+            #envs=envs,
+            #val_envs=val_envs,
         )
         trainer.init_workers()
         trainer.fit()
