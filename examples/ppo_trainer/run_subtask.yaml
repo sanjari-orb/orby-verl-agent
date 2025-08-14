@@ -8,7 +8,7 @@ compute:
   gpu_type: h100_80gb
 
 command: |
-  set -x
+  set -x # print all commands
 
   # Set these variables before running
   EXPERIMENT_NAME=test_multiturn_ppo_subtask_1
@@ -17,8 +17,8 @@ command: |
   # Training parameters
   NUM_NODES=1
   NUM_EPOCHS=3
-  TRAIN_BATCH_SIZE=8
-  VAL_BATCH_SIZE=8
+  TOTAL_TRAIN_DATA_SIZE=16
+  TOTAL_VAL_DATA_SIZE=16
   ROLLOUT_N=1
   MAX_STEPS=5
 
@@ -87,8 +87,8 @@ command: |
 
   # Prepare data; each "data point" is a subtask
   python3 -m examples.data_preprocess.prepare_subtask \
-    --train_data_size 16 \
-    --val_data_size 16
+    --train_data_size $TOTAL_TRAIN_DATA_SIZE \
+    --val_data_size $TOTAL_VAL_DATA_SIZE
 
   # Start ray cluster and wait for all nodes
   bash scripts/run_ray.sh $NUM_NODES
