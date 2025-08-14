@@ -42,6 +42,10 @@ command: |
   # Setup clean environment
   apt update
   
+  # Remove ONLY the problematic system flash_attn package
+  rm -rf /usr/lib/python3/dist-packages/flash_attn* || true
+  rm -rf /usr/local/lib/python3.*/dist-packages/flash_attn* || true
+  
   # Install digital-agent
   apt install -y protobuf-compiler
   cd digital-agent/
