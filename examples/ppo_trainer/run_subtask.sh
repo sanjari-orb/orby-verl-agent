@@ -10,9 +10,10 @@ DEBUG_DIR=s3://orby-llm/debug_output/test_ppo_10
 aws s3 rm --recursive $DEBUG_DIR
 
 # Environment and training parameters
-train_data_size=8
+train_data_size=4
+group_size=2
 val_data_size=8
-group_size=1
+
 
 # We only use data preparation to indicate the modality and the data size.
 python3 -m examples.data_preprocess.prepare_subtask \

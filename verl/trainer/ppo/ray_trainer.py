@@ -435,7 +435,6 @@ class RayPPOTrainer:
         self.validation_generations_logger = ValidationGenerationsLogger()
 
         # Store config for environment recreation
-        self._env_config = config
         self._rng = np.random.default_rng(config.env.seed)
         
         # Timeout tracking
@@ -475,7 +474,8 @@ class RayPPOTrainer:
         n_gpus = config.trainer.n_gpus_per_node * config.trainer.nnodes
 
         # 1. Check total batch size for data correctness
-        real_train_batch_size = config.data.train_batch_size * config.actor_rollout_ref.rollout.n
+        #real_train_batch_size = config.data.train_batch_size * config.actor_rollout_ref.rollout.n
+        real_train_batch_size = config.data.train_batch_size * config.env.rollout.n
         assert real_train_batch_size % n_gpus == 0, f"real_train_batch_size ({real_train_batch_size}) must be divisible by total n_gpus ({n_gpus})."
 
         # A helper function to check "micro_batch_size" vs "micro_batch_size_per_gpu"
@@ -664,14 +664,16 @@ class RayPPOTrainer:
         # Recreate environments
         try:
             # Use separate function for subtask environments, fallback to make_envs for others
-            if "subtask" in self._env_config.env.env_name.lower():
+            if "subtask" in self.config.env.env_name.lower():
                 from agent_system.environments.env_manager import make_training_envs
-                self._env_config.env.seed = int(self._rng.integers(1000))
-                self.envs = make_training_envs(self._env_config, env_names=env_names)
+                self.config.env.seed = int(self._rng.integers(1000))
+                if self.config.env.rollout.n > 1:
+                    env_names = [e for e in env_names for _ in range(self.config.env.rollout.n)]
+                self.envs = make_training_envs(self.config, env_names=env_names)
             else:
                 from agent_system.environments import make_envs
-                self._env_config.env.seed = int(self._rng.integers(1000))
-                self.envs, _ = make_envs(self._env_config)
+                self.config.env.seed = int(self._rng.integers(1000))
+                self.envs, _ = make_envs(self.config)
             print("Successfully recreated training environments after multiturn rollout")
         except Exception as e:
             print(f"Error recreating training environments: {e}")
@@ -695,14 +697,14 @@ class RayPPOTrainer:
         # Recreate environments
         try:
             # Use separate function for subtask environments, fallback to make_envs for others
-            if "subtask" in self._env_config.env.env_name.lower():
+            if "subtask" in self.config.env.env_name.lower():
                 from agent_system.environments.env_manager import make_val_envs
-                self._env_config.env.seed = int(self._rng.integers(1000))
-                self.val_envs = make_val_envs(self._env_config, env_names=env_names)
+                self.config.env.seed = int(self._rng.integers(1000))
+                self.val_envs = make_val_envs(self.config, env_names=env_names)
             else:
                 from agent_system.environments import make_envs
-                self._env_config.env.seed = int(self._rng.integers(1000))
-                _, self.val_envs = make_envs(self._env_config)
+                self.config.env.seed = int(self._rng.integers(1000))
+                _, self.val_envs = make_envs(self.config)
             print("Successfully recreated validation environments after multiturn rollout")
         except Exception as e:
             print(f"Error recreating validation environments: {e}")
