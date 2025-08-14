@@ -1,6 +1,6 @@
 name: verl-agent-ppo-subtask
 
-image: mosaicml/pytorch # default image
+image: whatcanyousee/verl:ngc-cu124-vllm0.8.3-sglang0.4.5-mcore0.12.0-te2.2
 
 compute:
   gpus: 8
@@ -39,10 +39,8 @@ command: |
   git clone --recursive git@github.com:orby-ai-engineering/digital-agent.git
   git clone git@github.com:ligang-orby/verl-agent.git
 
-  # Clean up any existing conflicting packages from Docker image
+  # Setup clean environment
   apt update
-  apt remove -y python3-flash-attn* python3-torch* || true
-  pip uninstall -y flash-attn torch vllm transformers || true
   
   # Install digital-agent
   apt install -y protobuf-compiler
@@ -57,6 +55,10 @@ command: |
   cd verl-agent/
   # Install PyTorch first to ensure compatibility
   pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cu124
+  
+  # Fix any setuptools issues from base image
+  pip install --upgrade pip setuptools wheel
+  
   pip install -e .
   pip install -U vllm==0.8.5
   pip install -U transformers==4.51.1
