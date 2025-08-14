@@ -2,5 +2,9 @@ working_dir: ./
 excludes: ["/.git/"]
 env_vars:
   TORCH_NCCL_AVOID_RECORD_STREAMS: "1"
+  # Ensure Ray workers use pip packages instead of system packages
+  PYTHONPATH: "/usr/local/lib/python3.12/site-packages:/usr/local/lib/python3.12/dist-packages"
+  # Force loading from user site-packages
+  PYTHONNOUSERSITE: "0"
   # If you are using vllm<=0.6.3, you might need to set the following environment variable to avoid bugs:
   # VLLM_ATTENTION_BACKEND: "XFORMERS"

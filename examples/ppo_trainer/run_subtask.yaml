@@ -39,8 +39,12 @@ command: |
   git clone --recursive git@github.com:orby-ai-engineering/digital-agent.git
   git clone git@github.com:ligang-orby/verl-agent.git
 
-  # Install digital-agent
+  # Clean up any existing conflicting packages from Docker image
   apt update
+  apt remove -y python3-flash-attn* python3-torch* || true
+  pip uninstall -y flash-attn torch vllm transformers || true
+  
+  # Install digital-agent
   apt install -y protobuf-compiler
   cd digital-agent/
   pip install -r requirements.txt
@@ -62,6 +66,10 @@ command: |
   # Switch to the subtask branch
   git switch $GIT_BRANCH
 
+  # Verify flash_attn installation
+  echo "Verifying flash_attn installation..."
+  python3 -c "import flash_attn; print(f'flash_attn version: {flash_attn.__version__}'); print(f'flash_attn location: {flash_attn.__file__}')"
+  
   # clean up chrome processes
   pkill chrome
 
