@@ -667,8 +667,8 @@ class RayPPOTrainer:
             if "subtask" in self.config.env.env_name.lower():
                 from agent_system.environments.env_manager import make_training_envs
                 self.config.env.seed = int(self._rng.integers(1000))
-                if self.config.env.rollout.n > 1:
-                    env_names = [e for e in env_names for _ in range(self.config.env.rollout.n)]
+                print('[training] Multi-turn loop envs:', env_names)
+                print('[training] Multi-turn loop rollout n:', self.config.env.rollout.n)
                 self.envs = make_training_envs(self.config, env_names=env_names)
             else:
                 from agent_system.environments import make_envs
@@ -700,6 +700,7 @@ class RayPPOTrainer:
             if "subtask" in self.config.env.env_name.lower():
                 from agent_system.environments.env_manager import make_val_envs
                 self.config.env.seed = int(self._rng.integers(1000))
+                print('[validation] Multi-turn loop envs:', env_names)
                 self.val_envs = make_val_envs(self.config, env_names=env_names)
             else:
                 from agent_system.environments import make_envs
@@ -723,7 +724,6 @@ class RayPPOTrainer:
                 extra_info_list = gen_batch.non_tensor_batch.get('extra_info', [])
                 env_names = [info.get('env_name') for info in extra_info_list]
                 
-                print(f'[{mode}] Multi-turn loop envs:', env_names)
                 # Recreate environments after timeout/error
                 try:
                     if is_train:
