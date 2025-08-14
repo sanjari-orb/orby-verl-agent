@@ -51,10 +51,12 @@ command: |
 
   # Install verl-agent
   cd verl-agent/
+  # Install PyTorch first to ensure compatibility
+  pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cu124
   pip install -e .
   pip install -U vllm==0.8.5
   pip install -U transformers==4.51.1
-  pip install flash_attn==2.7.4.post1
+  pip install flash_attn==2.7.4.post1 --no-build-isolation
   pip install protobuf==3.20.* # This is necessary for unknown reasons
 
   # Switch to the subtask branch
@@ -65,7 +67,7 @@ command: |
 
   # Clear debug folder
   if [ "$NODE_RANK" == "0" ]; then
-    apt install -y awscli
+    pip install awscli
     aws s3 rm --recursive $DEBUG_DIR
   fi
 
@@ -149,6 +151,6 @@ command: |
         trainer.save_freq=-1 \
         trainer.test_freq=5 \
         trainer.total_epochs=$NUM_EPOCHS \
-        trainer.val_before_train=True $@ | tee /dev/tty | grep -o "raysubmit_[a-zA-Z0-9]*" | xargs -I{} ray job logs --follow {}
+        trainer.val_before_train=True $@ | grep -o "raysubmit_[a-zA-Z0-9]*" | xargs -I{} ray job logs --follow {}
     ray stop
   fi
