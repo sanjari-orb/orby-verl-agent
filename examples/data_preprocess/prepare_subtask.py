@@ -25,12 +25,14 @@ import argparse
 exp_10_set = [
     'browsergym/subtaskbench.online.9',
     'browsergym/subtaskbench.online.115',
-    'browsergym/subtaskbench.online.128',
-    'browsergym/subtaskbench.online.129',
+    # 'browsergym/subtaskbench.online.128',
+    # 'browsergym/subtaskbench.online.129',
     'browsergym/subtaskbench.online.179',
     'browsergym/subtaskbench.online.231',
     'browsergym/subtaskbench.online.44',
     'browsergym/subtaskbench.online.61',
+    'browsergym/subtaskbench.online.105',
+    'browsergym/subtaskbench.online.149',
 ]
 
 if __name__ == '__main__':
