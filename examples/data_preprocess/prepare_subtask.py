@@ -15,6 +15,7 @@
 Preprocess the subtask dataset to parquet format
 """
 
+import random
 import os
 import datasets
 import pandas as pd
@@ -56,6 +57,8 @@ exp_10_set = [
     'browsergym/subtaskbench.online.30',
     'browsergym/subtaskbench.online.31',
 ]
+#shuffle the exp_10_set
+random.shuffle(exp_10_set)
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
@@ -70,7 +73,7 @@ if __name__ == '__main__':
         data_list = []
         #ids = [i for i in range(239) if (i >= 90 and i <= 97) or (i >= 75 and i <= 82)]
         #print(ids)
-        for idx, env_name in enumerate(exp_10_set):
+        for idx, env_name in enumerate(exp_10_set[start_idx:start_idx+size]):
             #env_name = f"browsergym/subtaskbench.online.{idx}"
 
             data = {
