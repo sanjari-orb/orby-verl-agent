@@ -23,6 +23,7 @@ command: |
   VAL_BATCH_SIZE=32
   ROLLOUT_N=1
   MAX_STEPS=5
+  TASK_SET=chengs_128_set
 
   # Other variables
   GIT_BRANCH=cheng/multiturn_ppo
@@ -94,6 +95,7 @@ command: |
 
   # Prepare data; each "data point" is a subtask
   python3 -m examples.data_preprocess.prepare_subtask \
+    --task_set $TASK_SET \
     --train_data_size $TOTAL_TRAIN_DATA_SIZE \
     --val_data_size $TOTAL_VAL_DATA_SIZE
 

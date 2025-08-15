@@ -23,6 +23,7 @@ command: |
   VAL_BATCH_SIZE=32
   ROLLOUT_N=1
   MAX_STEPS=5
+  TASK_SET=chengs_128_set
 
   # Other variables
   GIT_BRANCH=cheng/multiturn_ppo
@@ -94,6 +95,7 @@ command: |
 
   # Prepare data; each "data point" is a subtask
   python3 -m examples.data_preprocess.prepare_subtask \
+    --task_set $TASK_SET \
     --train_data_size $TOTAL_TRAIN_DATA_SIZE \
     --val_data_size $TOTAL_VAL_DATA_SIZE
 
@@ -138,13 +140,13 @@ command: |
         actor_rollout_ref.actor.fsdp_config.param_offload=True \
         actor_rollout_ref.actor.fsdp_config.optimizer_offload=True \
         actor_rollout_ref.rollout.log_prob_micro_batch_size_per_gpu=1 \
-        actor_rollout_ref.rollout.tensor_model_parallel_size=1 \
+        actor_rollout_ref.rollout.tensor_model_parallel_size=2 \
         +actor_rollout_ref.rollout.limit_images=3 \
         actor_rollout_ref.rollout.name=$ENGINE \
         actor_rollout_ref.rollout.gpu_memory_utilization=0.8 \
         actor_rollout_ref.rollout.enable_chunked_prefill=False \
-        actor_rollout_ref.rollout.enforce_eager=False \
-        actor_rollout_ref.rollout.free_cache_engine=False \
+        actor_rollout_ref.rollout.enforce_eager=True \
+        actor_rollout_ref.rollout.free_cache_engine=True \
         actor_rollout_ref.rollout.val_kwargs.temperature=0.0 \
         actor_rollout_ref.rollout.val_kwargs.do_sample=True \
         actor_rollout_ref.ref.log_prob_micro_batch_size_per_gpu=1 \
