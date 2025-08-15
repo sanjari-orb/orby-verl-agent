@@ -97,15 +97,15 @@ command: |
     --train_data_size $TOTAL_TRAIN_DATA_SIZE \
     --val_data_size $TOTAL_VAL_DATA_SIZE
 
-  # Start ray cluster and wait for all nodes
-  bash scripts/run_ray.sh $NUM_NODES
-
   # Set network interface for distributed training to avoid cluster-specific issues
   INTERFACE=$(ip route | grep default | awk '{print $5}' | head -1)
   echo "Using interface: $INTERFACE"
   export GLOO_SOCKET_IFNAME=$INTERFACE
 
+  # Start ray cluster and wait for all nodes
+  bash scripts/run_ray.sh $NUM_NODES
   ray status
+
   if [ "$NODE_RANK" = "0" ]; then
     ray job submit --address="http://127.0.0.1:8265" \
       --runtime-env=verl/trainer/runtime_env.yaml \
