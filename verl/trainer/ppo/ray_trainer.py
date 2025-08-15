@@ -435,7 +435,6 @@ class RayPPOTrainer:
         self.validation_generations_logger = ValidationGenerationsLogger()
 
         # Store config for environment recreation
-        self._env_config = config
         self._rng = np.random.default_rng(config.env.seed)
         
         # Timeout tracking
@@ -664,14 +663,16 @@ class RayPPOTrainer:
         # Recreate environments
         try:
             # Use separate function for subtask environments, fallback to make_envs for others
-            if "subtask" in self._env_config.env.env_name.lower():
+            if "subtask" in self.config.env.env_name.lower():
                 from agent_system.environments.env_manager import make_training_envs
-                self._env_config.env.seed = int(self._rng.integers(1000))
-                self.envs = make_training_envs(self._env_config, env_names=env_names)
+                self.config.env.seed = int(self._rng.integers(1000))
+                print('[training] Multi-turn loop envs:', env_names)
+                print('[training] Multi-turn loop rollout n:', self.config.env.rollout.n)
+                self.envs = make_training_envs(self.config, env_names=env_names)
             else:
                 from agent_system.environments import make_envs
-                self._env_config.env.seed = int(self._rng.integers(1000))
-                self.envs, _ = make_envs(self._env_config)
+                self.config.env.seed = int(self._rng.integers(1000))
+                self.envs, _ = make_envs(self.config)
             print("Successfully recreated training environments after multiturn rollout")
         except Exception as e:
             print(f"Error recreating training environments: {e}")
@@ -695,14 +696,15 @@ class RayPPOTrainer:
         # Recreate environments
         try:
             # Use separate function for subtask environments, fallback to make_envs for others
-            if "subtask" in self._env_config.env.env_name.lower():
+            if "subtask" in self.config.env.env_name.lower():
                 from agent_system.environments.env_manager import make_val_envs
-                self._env_config.env.seed = int(self._rng.integers(1000))
-                self.val_envs = make_val_envs(self._env_config, env_names=env_names)
+                self.config.env.seed = int(self._rng.integers(1000))
+                print('[validation] Multi-turn loop envs:', env_names)
+                self.val_envs = make_val_envs(self.config, env_names=env_names)
             else:
                 from agent_system.environments import make_envs
-                self._env_config.env.seed = int(self._rng.integers(1000))
-                _, self.val_envs = make_envs(self._env_config)
+                self.config.env.seed = int(self._rng.integers(1000))
+                _, self.val_envs = make_envs(self.config)
             print("Successfully recreated validation environments after multiturn rollout")
         except Exception as e:
             print(f"Error recreating validation environments: {e}")
@@ -721,7 +723,6 @@ class RayPPOTrainer:
                 extra_info_list = gen_batch.non_tensor_batch.get('extra_info', [])
                 env_names = [info.get('env_name') for info in extra_info_list]
                 
-                print(f'[{mode}] Multi-turn loop envs:', env_names)
                 # Recreate environments after timeout/error
                 try:
                     if is_train:
