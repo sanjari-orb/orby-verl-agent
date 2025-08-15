@@ -105,7 +105,7 @@ command: |
     echo "Local model copy completed"
   else
     echo "Downloading HF Hub model: $BASE_MODEL"
-    huggingface-cli download $BASE_MODEL --local-dir /checkpoint --local-dir-use-symlinks False
+    hf download $BASE_MODEL --local-dir /checkpoint
     echo "HF Hub model download completed"
   fi
 
