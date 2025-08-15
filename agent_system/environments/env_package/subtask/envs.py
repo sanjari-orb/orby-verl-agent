@@ -469,7 +469,8 @@ class _SubtaskWorkerImpl:
         info = dict(info or {})
         info["goal"] = obs.get("goal", "")
         info["env_name"] = env_name
-        
+        info["won"] = False
+
         # Store last obs and info
         self.last_obs = obs
         self.last_info = info

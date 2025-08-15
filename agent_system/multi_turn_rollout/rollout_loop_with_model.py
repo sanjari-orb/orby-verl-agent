@@ -34,7 +34,7 @@ from agent_system.multi_turn_rollout.utils import (
     filter_group_data,
 )
 from agent_system.environments import EnvironmentManagerBase
-from typing import List, Dict
+from typing import List, Dict, Any
 from qwen_vl_utils import process_vision_info
 
 # Import action parsing utilities for BrowserGym action conversion
@@ -589,9 +589,13 @@ class TrajectoryCollectorWithModel:
                             truncated=False  # Assuming truncated is handled differently
                         )
                         
-                        # Get agent state - we need to get the LLM trace from somewhere
-                        # For now, create empty agent state as we don't have access to agent.llm_trace
-                        agent_state = action_data_pb2.AgentState()
+                        # Build agent state from LLM interactions
+                        agent_state = self._build_agent_state_from_llm_interactions(
+                            rm_response=rm_responses[i] if i < len(rm_responses) else "",
+                            executor_response=executor_responses[i] if i < len(executor_responses) else "",
+                            rm_prompts=rm_prompts[i] if i < len(rm_prompts) else [],
+                            executor_prompts=executor_prompts[i] if i < len(executor_prompts) else []
+                        )
                         
                         # Record action data
                         action_data = record_utils.record_action_data_from_browser_gym_interaction(
@@ -1109,3 +1113,117 @@ class TrajectoryCollectorWithModel:
             # Wait for all tasks to complete
             for future in futures:
                 future.result()  # This will raise any exceptions that occurred
+    
+    def _build_agent_state_from_llm_interactions(
+        self,
+        rm_response: str,
+        executor_response: str,
+        rm_prompts: List,
+        executor_prompts: List
+    ) -> action_data_pb2.AgentState:
+        """Build AgentState from LLM interactions during rollout.
+        
+        This method converts the reward model and executor prompts/responses into
+        LLMInteraction objects and packages them into an AgentState, similar to
+        how it's done in eval_loop.py.
+        
+        Args:
+            rm_response: Response from reward model
+            executor_response: Response from executor model  
+            rm_prompts: Messages/prompts sent to reward model
+            executor_prompts: Messages/prompts sent to executor model
+            
+        Returns:
+            action_data_pb2.AgentState: State containing LLM interactions
+        """
+        from orby.digitalagent.agent import utils as agent_utils
+        from fm import llm_data_pb2
+        
+        llm_interactions = []
+        
+        # Create LLM interaction for reward model call
+        if rm_prompts and rm_response:
+            try:
+                # Restore original image URL structure before building agent state
+                restored_rm_prompts = self._restore_image_entries_in_messages(rm_prompts)
+                rm_llm_messages = agent_utils.convert_messages_to_llm_interactions(restored_rm_prompts)
+                rm_interaction = llm_data_pb2.LLMInteraction(
+                    model_family="reward_model",  # Since we don't have access to actual model info
+                    model_name="reward_model",
+                    llm_messages=rm_llm_messages,
+                    response=str(rm_response),
+                )
+                llm_interactions.append(rm_interaction)
+            except Exception as e:
+                import traceback
+                print(f"Failed to create reward model LLM interaction: {e}")
+                print(f"Reward model prompts type: {type(rm_prompts)}")
+                print(f"Reward model prompts content: {rm_prompts}")
+                print(f"Reward model response: {rm_response}")
+                print(f"Full traceback: {traceback.format_exc()}")
+        
+        # Create LLM interaction for executor model call
+        if executor_prompts and executor_response:
+            try:
+                # Restore original image URL structure before building agent state
+                restored_executor_prompts = self._restore_image_entries_in_messages(executor_prompts)
+                executor_llm_messages = agent_utils.convert_messages_to_llm_interactions(restored_executor_prompts)
+                executor_interaction = llm_data_pb2.LLMInteraction(
+                    model_family="executor_model",  # Since we don't have access to actual model info
+                    model_name="executor_model", 
+                    llm_messages=executor_llm_messages,
+                    response=str(executor_response),
+                )
+                llm_interactions.append(executor_interaction)
+            except Exception as e:
+                import traceback
+                print(f"Failed to create executor model LLM interaction: {e}")
+                print(f"Executor prompts type: {type(executor_prompts)}")
+                print(f"Executor prompts content: {executor_prompts}")
+                print(f"Executor response: {executor_response}")
+                print(f"Full traceback: {traceback.format_exc()}")
+        
+        # Create and return AgentState with the LLM interactions
+        return action_data_pb2.AgentState(llm_interactions=llm_interactions)
+    
+    def _restore_image_entries_in_messages(
+        self, messages: List[Dict[str, Any]]
+    ) -> List[Dict[str, Any]]:
+        """Restore messages to original image URL structure for agent state building.
+        
+        This function reverses the effect of _process_image_entries_in_messages() from
+        subtask envs.py, which flattens nested image URL keys. The agent state building
+        expects the original nested structure.
+        
+        Converts from:
+            {"type": "image_url", "image_url": "url_value"}
+        Back to:
+            {"type": "image_url", "image_url": {"url": "url_value"}}
+        
+        Args:
+            messages: List of message dictionaries to restore
+            
+        Returns:
+            List of message dictionaries with restored image URL structure
+        """
+        import copy
+        
+        # Create a deep copy to avoid modifying the original messages
+        restored_messages = copy.deepcopy(messages)
+        
+        for message in restored_messages:
+            # Check if message has 'content' and it's a list (multimodal content)
+            if "content" in message and isinstance(message["content"], list):
+                for content_item in message["content"]:
+                    if isinstance(content_item, dict):
+                        # Handle image entries with flattened url structure
+                        if (
+                            content_item.get("type") == "image_url"
+                            and "image_url" in content_item
+                            and isinstance(content_item["image_url"], str)  # Currently flattened
+                        ):
+                            # Restore the nested structure
+                            url_value = content_item["image_url"]
+                            content_item["image_url"] = {"url": url_value}
+        
+        return restored_messages
