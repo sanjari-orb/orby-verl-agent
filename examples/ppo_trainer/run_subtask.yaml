@@ -44,6 +44,7 @@ command: |
   git clone git@github.com:ligang-orby/verl-agent.git
   apt update
   apt install -y dnsutils
+  apt install -y iproute2
 
   # Remove the problematic system flash_attn package
   rm -rf /usr/lib/python3/dist-packages/flash_attn* || true
@@ -68,6 +69,7 @@ command: |
   
   # Install necessary packages
   pip install -e .
+  pip install 'urllib3<2'  # Prevent compatibility issues with AWS CLI and other packages
   pip install -U vllm==0.8.5
   pip install -U transformers==4.51.1
   pip install flash_attn==2.7.4.post1 --no-build-isolation
