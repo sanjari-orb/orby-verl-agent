@@ -92,10 +92,9 @@ command: |
   # Install AWS CLI (needed for S3 operations and debug folder cleanup)
   pip install awscli
 
-  # Robust model download to /checkpoint - handles both S3 and HF Hub models
+  # Model download to /checkpoint
   echo "Setting up model at /checkpoint from: $BASE_MODEL"
   mkdir -p /checkpoint
-
   if [[ "$BASE_MODEL" == s3://* ]]; then
     echo "Downloading S3 model from $BASE_MODEL"
     aws s3 sync --no-progress $BASE_MODEL /checkpoint/
