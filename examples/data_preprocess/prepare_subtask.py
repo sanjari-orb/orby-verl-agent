@@ -22,14 +22,13 @@ import pandas as pd
 from verl.utils.hdfs_io import copy, makedirs
 import argparse
 
-exp_10_set = [
-    #'browsergym/subtaskbench.online.9',
-    #'browsergym/subtaskbench.online.115',
-    #'browsergym/subtaskbench.online.128',
-    #'browsergym/subtaskbench.online.129',
-    #'browsergym/subtaskbench.online.179',
-    #'browsergym/subtaskbench.online.231',
-    #'browsergym/subtaskbench.online.44',
+
+OVERFIT_1_TASK = [
+    'browsergym/subtaskbench.online.61',
+]
+
+# For old script. We can use OVERFIT_1_TASK with env.rollout.n=8 instead.
+LEGACY_1_TASK = [
     'browsergym/subtaskbench.online.61',
     'browsergym/subtaskbench.online.61',
     'browsergym/subtaskbench.online.61',
@@ -40,22 +39,72 @@ exp_10_set = [
     'browsergym/subtaskbench.online.61',
 ]
 
+OVERFIT_2_TASK = [
+    'browsergym/subtaskbench.online.61',
+    'browsergym/subtaskbench.online.44',
+]
+
+OVERFIT_4_TASK = [
+    'browsergym/subtaskbench.online.61',
+    'browsergym/subtaskbench.online.44',
+    'browsergym/subtaskbench.online.231',
+    'browsergym/subtaskbench.online.115',
+]
+
+EXP_10_SET = [
+    'browsergym/subtaskbench.online.9',
+    'browsergym/subtaskbench.online.115',
+    'browsergym/subtaskbench.online.128',
+    'browsergym/subtaskbench.online.129',
+    'browsergym/subtaskbench.online.179',
+    'browsergym/subtaskbench.online.231',
+    'browsergym/subtaskbench.online.44',
+    'browsergym/subtaskbench.online.61',
+]
+
+EXP_10_NO_SLIDER_SET = [
+    'browsergym/subtaskbench.online.9',
+    'browsergym/subtaskbench.online.115',
+    'browsergym/subtaskbench.online.179',
+    'browsergym/subtaskbench.online.231',
+    'browsergym/subtaskbench.online.44',
+    'browsergym/subtaskbench.online.61',
+    'browsergym/subtaskbench.online.105',
+    'browsergym/subtaskbench.online.149',
+]
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--local_dir', default='~/data/verl-agent/subtask/')
     parser.add_argument('--hdfs_dir', default=None)
+    parser.add_argument('--task_set', default='legacy_1_task', type=str)
     parser.add_argument('--train_data_size', default=200, type=int)
     parser.add_argument('--val_data_size', default=39, type=int)
 
     args = parser.parse_args()
 
-    def create_subtask_data(start_idx, size, split):
-        data_list = []
-        #ids = [i for i in range(239) if (i >= 90 and i <= 97) or (i >= 75 and i <= 82)]
-        #print(ids)
-        for idx, env_name in enumerate(exp_10_set):
-            #env_name = f"browsergym/subtaskbench.online.{idx}"
+    if args.task_set == 'legacy_1_task':
+        task_set = LEGACY_1_TASK
+    elif args.task_set == 'overfit_1_task':
+        task_set = OVERFIT_1_TASK
+    elif args.task_set == 'overfit_2_task':
+        task_set = OVERFIT_2_TASK
+    elif args.task_set == 'overfit_4_task':
+        task_set = OVERFIT_4_TASK
+    elif args.task_set == 'exp_10_set':
+        task_set = EXP_10_SET
+    elif args.task_set == 'exp_10_no_slider_set':
+        task_set = EXP_10_NO_SLIDER_SET
+    else:
+        raise ValueError(f"Invalid task set: {args.task_set}")
 
+    def create_subtask_data(start_idx, size, split):
+        del start_idx, size
+
+        data_list = []
+
+        for idx, env_name in enumerate(task_set):
             data = {
                 "data_source": "subtask",
                 "prompt": [{
