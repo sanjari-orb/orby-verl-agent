@@ -74,6 +74,7 @@ command: |
   pip install -U transformers==4.51.1
   pip install flash_attn==2.7.4.post1 --no-build-isolation
   pip install protobuf==3.20.* # This is necessary for unknown reasons
+  pip install hf_transfer
 
   # Switch to the subtask branch
   git switch $GIT_BRANCH
