@@ -3,8 +3,8 @@ name: verl-agent-ppo-subtask
 image: mosaicml/pytorch # default image
 
 compute:
-  cluster: r18z1p1
   gpus: 32
+  cluster: r18z1p1
   gpu_type: h100_80gb
 
 command: |
@@ -15,8 +15,8 @@ command: |
   BASE_MODEL=
 
   # Training parameters
-  NUM_NODES=1
-  NUM_EPOCHS=3
+  NUM_NODES=4
+  NUM_EPOCHS=10
   TOTAL_TRAIN_DATA_SIZE=32
   TOTAL_VAL_DATA_SIZE=32
   TRAIN_BATCH_SIZE=32
