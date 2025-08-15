@@ -113,7 +113,7 @@ exp_10_set = [
     'browsergym/subtaskbench.online.186',
     'browsergym/subtaskbench.online.187',
     'browsergym/subtaskbench.online.188',
-    'browsergym/subtaskbench.online.189',
+    #'browsergym/subtaskbench.online.189', # this one is broken
     'browsergym/subtaskbench.online.190',
     'browsergym/subtaskbench.online.191',
     'browsergym/subtaskbench.online.192',
@@ -152,6 +152,7 @@ exp_10_set = [
     'browsergym/subtaskbench.online.225',
     'browsergym/subtaskbench.online.226',
     'browsergym/subtaskbench.online.227',
+    'browsergym/subtaskbench.online.228',
 ]
 #shuffle the exp_10_set
 random.shuffle(exp_10_set)
