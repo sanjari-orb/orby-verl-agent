@@ -594,7 +594,8 @@ class TrajectoryCollectorWithModel:
                             rm_response=rm_responses[i] if i < len(rm_responses) else "",
                             executor_response=executor_responses[i] if i < len(executor_responses) else "",
                             rm_prompts=rm_prompts[i] if i < len(rm_prompts) else [],
-                            executor_prompts=executor_prompts[i] if i < len(executor_prompts) else []
+                            executor_prompts=executor_prompts[i] if i < len(executor_prompts) else [],
+                            should_end=should_end_batch[i] if i < len(should_end_batch) else False
                         )
                         
                         # Record action data
@@ -1119,7 +1120,8 @@ class TrajectoryCollectorWithModel:
         rm_response: str,
         executor_response: str,
         rm_prompts: List,
-        executor_prompts: List
+        executor_prompts: List,
+        should_end: bool
     ) -> action_data_pb2.AgentState:
         """Build AgentState from LLM interactions during rollout.
         
@@ -1132,7 +1134,7 @@ class TrajectoryCollectorWithModel:
             executor_response: Response from executor model  
             rm_prompts: Messages/prompts sent to reward model
             executor_prompts: Messages/prompts sent to executor model
-            
+            should_end: Whether the episode should end by reward model
         Returns:
             action_data_pb2.AgentState: State containing LLM interactions
         """
@@ -1163,7 +1165,7 @@ class TrajectoryCollectorWithModel:
                 print(f"Full traceback: {traceback.format_exc()}")
         
         # Create LLM interaction for executor model call
-        if executor_prompts and executor_response:
+        if executor_prompts and executor_response and not should_end:
             try:
                 # Restore original image URL structure before building agent state
                 restored_executor_prompts = self._restore_image_entries_in_messages(executor_prompts)
