@@ -85,6 +85,7 @@ if __name__ == '__main__':
     parser.add_argument('--local_dir', default='~/data/verl-agent/subtask/')
     parser.add_argument('--hdfs_dir', default=None)
     parser.add_argument('--task_set', default='legacy_1_task', type=str)
+    parser.add_argument('--task_index', default=0, type=int)
     parser.add_argument('--train_data_size', default=200, type=int)
     parser.add_argument('--val_data_size', default=39, type=int)
 
@@ -102,6 +103,9 @@ if __name__ == '__main__':
         task_set = EXP_10_SET
     elif args.task_set == 'exp_10_no_slider_set':
         task_set = EXP_10_NO_SLIDER_SET
+    elif args.task_set == 'select_one_from_task_set':
+        task_set = EXP_10_SET
+        task_set = [task_set[args.task_index]] * 8
     else:
         raise ValueError(f"Invalid task set: {args.task_set}")
 
