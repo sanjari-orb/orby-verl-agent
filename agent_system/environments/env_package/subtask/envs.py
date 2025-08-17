@@ -21,13 +21,10 @@ except ImportError:
     import gym
 import numpy as np
 import socket
-import time
 import logging
-import signal
 import multiprocessing
 import queue
 import psutil
-import os
 from typing import List, Dict, Any, Optional, Tuple
 
 logger = logging.getLogger(__name__)
@@ -512,9 +509,12 @@ class _SubtaskWorkerImpl:
         # Normalize reward - subtask environments typically return 0 or 1
         if reward > 0:
             info["won"] = True
-            reward = 10.0  # Scale up for consistency with other envs
-        else:
+            reward = 1.0  # Scale up for consistency with other envs
+        elif terminated:
             # Task still ongoing.
+            info["won"] = False
+            reward = -1.0
+        else:
             info["won"] = False
             reward = 0.0
         
