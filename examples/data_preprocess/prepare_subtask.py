@@ -248,7 +248,7 @@ if __name__ == '__main__':
     def create_subtask_data(start_idx, size, split):
         data_list = []
 
-        for idx, env_name in enumerate(task_set[start_idx:start_idx+size]):
+        for idx, env_name in enumerate(task_set):
             data = {
                 "data_source": "subtask",
                 "prompt": [{
