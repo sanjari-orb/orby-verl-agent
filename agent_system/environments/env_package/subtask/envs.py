@@ -509,11 +509,7 @@ class _SubtaskWorkerImpl:
         # Normalize reward - subtask environments typically return 0 or 1
         if reward > 0:
             info["won"] = True
-            reward = 1.0  # Scale up for consistency with other envs
-        elif terminated:
-            # Task still ongoing.
-            info["won"] = False
-            reward = -1.0
+            reward = 10.0  # Scale up for consistency with other envs
         else:
             info["won"] = False
             reward = 0.0
