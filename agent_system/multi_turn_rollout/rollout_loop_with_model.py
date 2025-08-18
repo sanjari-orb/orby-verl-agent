@@ -544,11 +544,11 @@ class TrajectoryCollectorWithModel:
             episode_rewards += torch_to_numpy(rewards) * torch_to_numpy(active_masks)
 
             # If the episode is active and gets invalid action, reward -10.0.
-            episode_rewards += (
-                -10.0
-                * torch_to_numpy(np.logical_not(action_validity))
-                * torch_to_numpy(active_masks)
-            )
+            # episode_rewards += (
+            #     -10.0
+            #     * torch_to_numpy(np.logical_not(action_validity))
+            #     * torch_to_numpy(active_masks)
+            # )
 
             assert (
                 len(rewards) == batch_size
