@@ -510,6 +510,9 @@ class _SubtaskWorkerImpl:
         if reward > 0:
             info["won"] = True
             reward = 10.0  # Scale up for consistency with other envs
+        elif terminated:
+            info["won"] = False
+            reward = -10.0
         else:
             info["won"] = False
             reward = 0.0

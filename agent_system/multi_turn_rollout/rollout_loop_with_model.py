@@ -396,7 +396,7 @@ class TrajectoryCollectorWithModel:
         total_infos = [[] for _ in range(batch_size)]
         episode_lengths = np.zeros(batch_size, dtype=np.int32)
         episode_rewards = np.zeros(batch_size, dtype=np.float32)
-        
+
         # Initialize trajectory data for each environment if debug_dir is provided
         trajectory_data_list = []
         before_states = []
@@ -406,10 +406,10 @@ class TrajectoryCollectorWithModel:
                 trajectory_data.base_url = ""
                 trajectory_data.goal = goals[i] if i < len(goals) and goals[i] else ""
                 trajectory_data_list.append(trajectory_data)
-                
+
                 # Create initial state for each environment
-                before_state = record_utils.record_web_state_from_browser_gym_observation(
-                    obs[i]
+                before_state = (
+                    record_utils.record_web_state_from_browser_gym_observation(obs[i])
                 )
                 before_states.append(before_state)
         # Trajectory collection loop
@@ -453,17 +453,23 @@ class TrajectoryCollectorWithModel:
                 for i, rm_response in enumerate(rm_responses):
                     try:
                         # Parse reward model response
-                        parsed_rm_response = self._parse_reward_model_response(rm_response)
+                        parsed_rm_response = self._parse_reward_model_response(
+                            rm_response
+                        )
                         should_end_batch.append(parsed_rm_response.should_end)
 
                         if parsed_rm_response.should_end:
                             # Use reward model response to create final action
                             try:
-                                final_action = self._create_action_from_reward_model_response(
-                                    parsed_rm_response
+                                final_action = (
+                                    self._create_action_from_reward_model_response(
+                                        parsed_rm_response
+                                    )
                                 )
                             except:
-                                print(f"Parse RM final action error: {parsed_rm_response}")
+                                print(
+                                    f"Parse RM final action error: {parsed_rm_response}"
+                                )
                                 final_action = None
 
                             actions.append(final_action)
@@ -474,18 +480,26 @@ class TrajectoryCollectorWithModel:
                                     executor_responses[i]
                                 )
                                 # Convert parsed action to BrowserGym format
-                                executor_action = self._convert_response_to_browsergym_action(
-                                    parsed_executor_response.action
+                                executor_action = (
+                                    self._convert_response_to_browsergym_action(
+                                        parsed_executor_response.action
+                                    )
                                 )
                             except:
-                                print(f"Parse executor response error: {executor_responses[i]}")
-                                parsed_executor_response = ExecutorResponse(thinking=None, action=None)
+                                print(
+                                    f"Parse executor response error: {executor_responses[i]}"
+                                )
+                                parsed_executor_response = ExecutorResponse(
+                                    thinking=None, action=None
+                                )
                                 executor_action = None
 
                             actions.append(executor_action)
 
                             # Store executor data for history update (only for executor responses)
-                            executor_thinking_list.append(parsed_executor_response.thinking)
+                            executor_thinking_list.append(
+                                parsed_executor_response.thinking
+                            )
                             executor_action_list.append(
                                 parsed_executor_response.action
                             )  # Use original action string, not converted
@@ -528,6 +542,13 @@ class TrajectoryCollectorWithModel:
 
             # Create reward tensor, only assign rewards for active environments
             episode_rewards += torch_to_numpy(rewards) * torch_to_numpy(active_masks)
+
+            # If the episode is active and gets invalid action, reward -10.0.
+            episode_rewards += (
+                -10.0
+                * torch_to_numpy(np.logical_not(action_validity))
+                * torch_to_numpy(active_masks)
+            )
 
             assert (
                 len(rewards) == batch_size
@@ -585,31 +606,47 @@ class TrajectoryCollectorWithModel:
                         after_state = record_utils.record_web_state_from_browser_gym_observation(
                             observation=next_obs[i],
                             reward=rewards[i],
-                            terminated=dones[i] if hasattr(dones, '__getitem__') else dones,
-                            truncated=False  # Assuming truncated is handled differently
+                            terminated=(
+                                dones[i] if hasattr(dones, "__getitem__") else dones
+                            ),
+                            truncated=False,  # Assuming truncated is handled differently
                         )
-                        
+
                         # Build agent state from LLM interactions
                         agent_state = self._build_agent_state_from_llm_interactions(
-                            rm_response=rm_responses[i] if i < len(rm_responses) else "",
-                            executor_response=executor_responses[i] if i < len(executor_responses) else "",
+                            rm_response=(
+                                rm_responses[i] if i < len(rm_responses) else ""
+                            ),
+                            executor_response=(
+                                executor_responses[i]
+                                if i < len(executor_responses)
+                                else ""
+                            ),
                             rm_prompts=rm_prompts[i] if i < len(rm_prompts) else [],
-                            executor_prompts=executor_prompts[i] if i < len(executor_prompts) else [],
-                            should_end=should_end_batch[i] if i < len(should_end_batch) else False
+                            executor_prompts=(
+                                executor_prompts[i] if i < len(executor_prompts) else []
+                            ),
+                            should_end=(
+                                should_end_batch[i]
+                                if i < len(should_end_batch)
+                                else False
+                            ),
                         )
-                        
+
                         # Record action data
                         action_data = record_utils.record_action_data_from_browser_gym_interaction(
                             domain="",
-                            action_string=str(actions[i]) if actions[i] is not None else "",
+                            action_string=(
+                                str(actions[i]) if actions[i] is not None else ""
+                            ),
                             after_state=after_state,
                             before_state=before_states[i],
-                            agent_state=agent_state
+                            agent_state=agent_state,
                         )
-                        
+
                         # Add to trajectory
                         trajectory_data_list[i].actions.extend([action_data])
-                        
+
                         # Update before state for next step
                         before_states[i] = after_state
 
@@ -625,7 +662,7 @@ class TrajectoryCollectorWithModel:
             print("On-policy rollouts step", _step)
             print("Step rewards", rewards)
             print("Trajectory rewards", episode_rewards)
-            print('Episode length', episode_lengths)
+            print("Episode length", episode_lengths)
             print("Env done", dones)
             print("RM done", reward_model_dones)
             print("Action invalid", np.logical_not(action_validity))
@@ -636,8 +673,8 @@ class TrajectoryCollectorWithModel:
                 break
 
         # Rewrite all 0 rewards to -0.2.
-        #episode_rewards[episode_rewards == 0.0] = -1.0
-        #print('Final trajectory rewards', episode_rewards)
+        # episode_rewards[episode_rewards == 0.0] = -1.0
+        # print('Final trajectory rewards', episode_rewards)
 
         success: Dict[str, np.ndarray] = envs.success_evaluator(
             total_infos=total_infos,
@@ -645,7 +682,7 @@ class TrajectoryCollectorWithModel:
             episode_rewards=episode_rewards,
             episode_lengths=episode_lengths,
         )
-        
+
         # Save trajectory data for each environment if debug_dir is provided
         if debug_dir:
             self._save_trajectory_data(
@@ -656,7 +693,7 @@ class TrajectoryCollectorWithModel:
                 traj_uid=traj_uid,
                 debug_dir=debug_dir,
                 batch_size=batch_size,
-                total_infos=total_infos
+                total_infos=total_infos,
             )
 
         return total_batch_list, episode_rewards, episode_lengths, success, traj_uid
@@ -1012,26 +1049,26 @@ class TrajectoryCollectorWithModel:
 
     def _save_single_pb_file(self, trajectory_data: TrajectoryData, file_path: str):
         """Save a single protobuf file.
-        
+
         Args:
             trajectory_data: TrajectoryData proto to save
             file_path: Path to save the pb file
         """
         from orby.digitalagent.utils import file_utils
-        
+
         with file_utils.open(file_path, "wb") as f:
             f.write(trajectory_data.SerializeToString())
-    
+
     def _save_single_json_file(self, data: dict, file_path: str):
         """Save a single JSON file.
-        
+
         Args:
             data: Dictionary data to save as JSON
             file_path: Path to save the JSON file
         """
         import json
         from orby.digitalagent.utils import file_utils
-        
+
         with file_utils.open(file_path, "w") as f:
             json.dump(data, f, indent=2)
 
@@ -1044,10 +1081,10 @@ class TrajectoryCollectorWithModel:
         traj_uid: np.ndarray,
         debug_dir: str,
         batch_size: int,
-        total_infos: List[List[Dict]]
+        total_infos: List[List[Dict]],
     ):
         """Save trajectory data proto files for each environment using multithreading.
-        
+
         Args:
             trajectory_data_list: List of TrajectoryData protos for each environment
             episode_rewards: Final rewards for each environment
@@ -1058,19 +1095,21 @@ class TrajectoryCollectorWithModel:
             batch_size: Number of environments
         """
         from orby.digitalagent.utils import file_utils
-        
+
         # Prepare all data first
         tasks = []
-        
+
         for i in range(batch_size):
             # Create directory for each environment using trajectory UID
             env_debug_dir = os.path.join(debug_dir, f"env_{i}_{str(traj_uid[i])[:8]}")
             file_utils.makedirs(env_debug_dir, exist_ok=True)
-            
+
             # Set success/failure status based on reward
             if episode_rewards[i] > 0:
                 trajectory_data_list[i].success.CopyFrom(
-                    TrajectoryData.ResultSuccess(answer=f"Got reward {episode_rewards[i]}")
+                    TrajectoryData.ResultSuccess(
+                        answer=f"Got reward {episode_rewards[i]}"
+                    )
                 )
             else:
                 trajectory_data_list[i].failure.CopyFrom(
@@ -1078,15 +1117,15 @@ class TrajectoryCollectorWithModel:
                         failure_message=TrajectoryData.ResultFailure.FailureMessage.FAILURE_MESSAGE_UNSPECIFIED
                     )
                 )
-            
+
             # Prepare pb file task
             pb_file_path = os.path.join(env_debug_dir, "trajectory.pb.xz")
             tasks.append(("pb", trajectory_data_list[i], pb_file_path))
-            
+
             # Prepare JSON data
             # Get env_name from the first available info for this environment index
-            env_name = total_infos[i][0]['env_name']
-            
+            env_name = total_infos[i][0]["env_name"]
+
             debugging_data_row = {
                 "example": env_name,
                 "goal": goals[i] if i < len(goals) and goals[i] else "",
@@ -1094,13 +1133,13 @@ class TrajectoryCollectorWithModel:
                 "success": bool(episode_rewards[i] > 0),
                 "steps": int(episode_lengths[i]),
                 "debug_output_dir": env_debug_dir,
-                "traj_uid": str(traj_uid[i])
+                "traj_uid": str(traj_uid[i]),
             }
-            
+
             # Prepare JSON file task
             json_file_path = os.path.join(env_debug_dir, "results.json")
             tasks.append(("json", debugging_data_row, json_file_path))
-        
+
         # Execute all file write tasks in parallel
         with ThreadPoolExecutor(max_workers=min(batch_size * 2, 16)) as executor:
             futures = []
@@ -1108,30 +1147,32 @@ class TrajectoryCollectorWithModel:
                 if task_type == "pb":
                     future = executor.submit(self._save_single_pb_file, data, file_path)
                 else:  # json
-                    future = executor.submit(self._save_single_json_file, data, file_path)
+                    future = executor.submit(
+                        self._save_single_json_file, data, file_path
+                    )
                 futures.append(future)
-            
+
             # Wait for all tasks to complete
             for future in futures:
                 future.result()  # This will raise any exceptions that occurred
-    
+
     def _build_agent_state_from_llm_interactions(
         self,
         rm_response: str,
         executor_response: str,
         rm_prompts: List,
         executor_prompts: List,
-        should_end: bool
+        should_end: bool,
     ) -> action_data_pb2.AgentState:
         """Build AgentState from LLM interactions during rollout.
-        
+
         This method converts the reward model and executor prompts/responses into
         LLMInteraction objects and packages them into an AgentState, similar to
         how it's done in eval_loop.py.
-        
+
         Args:
             rm_response: Response from reward model
-            executor_response: Response from executor model  
+            executor_response: Response from executor model
             rm_prompts: Messages/prompts sent to reward model
             executor_prompts: Messages/prompts sent to executor model
             should_end: Whether the episode should end by reward model
@@ -1140,15 +1181,19 @@ class TrajectoryCollectorWithModel:
         """
         from orby.digitalagent.agent import utils as agent_utils
         from fm import llm_data_pb2
-        
+
         llm_interactions = []
-        
+
         # Create LLM interaction for reward model call
         if rm_prompts and rm_response:
             try:
                 # Restore original image URL structure before building agent state
-                restored_rm_prompts = self._restore_image_entries_in_messages(rm_prompts)
-                rm_llm_messages = agent_utils.convert_messages_to_llm_interactions(restored_rm_prompts)
+                restored_rm_prompts = self._restore_image_entries_in_messages(
+                    rm_prompts
+                )
+                rm_llm_messages = agent_utils.convert_messages_to_llm_interactions(
+                    restored_rm_prompts
+                )
                 rm_interaction = llm_data_pb2.LLMInteraction(
                     model_family="reward_model",  # Since we don't have access to actual model info
                     model_name="reward_model",
@@ -1158,61 +1203,69 @@ class TrajectoryCollectorWithModel:
                 llm_interactions.append(rm_interaction)
             except Exception as e:
                 import traceback
+
                 print(f"Failed to create reward model LLM interaction: {e}")
                 print(f"Reward model prompts type: {type(rm_prompts)}")
                 print(f"Reward model prompts content: {rm_prompts}")
                 print(f"Reward model response: {rm_response}")
                 print(f"Full traceback: {traceback.format_exc()}")
-        
+
         # Create LLM interaction for executor model call
         if executor_prompts and executor_response and not should_end:
             try:
                 # Restore original image URL structure before building agent state
-                restored_executor_prompts = self._restore_image_entries_in_messages(executor_prompts)
-                executor_llm_messages = agent_utils.convert_messages_to_llm_interactions(restored_executor_prompts)
+                restored_executor_prompts = self._restore_image_entries_in_messages(
+                    executor_prompts
+                )
+                executor_llm_messages = (
+                    agent_utils.convert_messages_to_llm_interactions(
+                        restored_executor_prompts
+                    )
+                )
                 executor_interaction = llm_data_pb2.LLMInteraction(
                     model_family="executor_model",  # Since we don't have access to actual model info
-                    model_name="executor_model", 
+                    model_name="executor_model",
                     llm_messages=executor_llm_messages,
                     response=str(executor_response),
                 )
                 llm_interactions.append(executor_interaction)
             except Exception as e:
                 import traceback
+
                 print(f"Failed to create executor model LLM interaction: {e}")
                 print(f"Executor prompts type: {type(executor_prompts)}")
                 print(f"Executor prompts content: {executor_prompts}")
                 print(f"Executor response: {executor_response}")
                 print(f"Full traceback: {traceback.format_exc()}")
-        
+
         # Create and return AgentState with the LLM interactions
         return action_data_pb2.AgentState(llm_interactions=llm_interactions)
-    
+
     def _restore_image_entries_in_messages(
         self, messages: List[Dict[str, Any]]
     ) -> List[Dict[str, Any]]:
         """Restore messages to original image URL structure for agent state building.
-        
+
         This function reverses the effect of _process_image_entries_in_messages() from
         subtask envs.py, which flattens nested image URL keys. The agent state building
         expects the original nested structure.
-        
+
         Converts from:
             {"type": "image_url", "image_url": "url_value"}
         Back to:
             {"type": "image_url", "image_url": {"url": "url_value"}}
-        
+
         Args:
             messages: List of message dictionaries to restore
-            
+
         Returns:
             List of message dictionaries with restored image URL structure
         """
         import copy
-        
+
         # Create a deep copy to avoid modifying the original messages
         restored_messages = copy.deepcopy(messages)
-        
+
         for message in restored_messages:
             # Check if message has 'content' and it's a list (multimodal content)
             if "content" in message and isinstance(message["content"], list):
@@ -1222,10 +1275,12 @@ class TrajectoryCollectorWithModel:
                         if (
                             content_item.get("type") == "image_url"
                             and "image_url" in content_item
-                            and isinstance(content_item["image_url"], str)  # Currently flattened
+                            and isinstance(
+                                content_item["image_url"], str
+                            )  # Currently flattened
                         ):
                             # Restore the nested structure
                             url_value = content_item["image_url"]
                             content_item["image_url"] = {"url": url_value}
-        
+
         return restored_messages
