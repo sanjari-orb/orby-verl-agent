@@ -15,6 +15,7 @@
 Preprocess the subtask dataset to parquet format
 """
 
+import random
 import os
 import datasets
 import pandas as pd
@@ -22,6 +23,139 @@ import pandas as pd
 from verl.utils.hdfs_io import copy, makedirs
 import argparse
 
+CHENGS_128_SET = [
+    'browsergym/subtaskbench.online.100',
+    'browsergym/subtaskbench.online.101',
+    'browsergym/subtaskbench.online.102',
+    'browsergym/subtaskbench.online.103',
+    'browsergym/subtaskbench.online.104',
+    'browsergym/subtaskbench.online.105',
+    'browsergym/subtaskbench.online.106',
+    'browsergym/subtaskbench.online.107',
+    'browsergym/subtaskbench.online.108',
+    'browsergym/subtaskbench.online.109',
+    'browsergym/subtaskbench.online.110',
+    'browsergym/subtaskbench.online.111',
+    'browsergym/subtaskbench.online.112',
+    'browsergym/subtaskbench.online.113',
+    'browsergym/subtaskbench.online.114',
+    'browsergym/subtaskbench.online.115',
+    'browsergym/subtaskbench.online.116',
+    'browsergym/subtaskbench.online.117',
+    'browsergym/subtaskbench.online.118',
+    'browsergym/subtaskbench.online.119',
+    'browsergym/subtaskbench.online.120',
+    'browsergym/subtaskbench.online.121',
+    'browsergym/subtaskbench.online.122',
+    'browsergym/subtaskbench.online.123',
+    'browsergym/subtaskbench.online.124',
+    'browsergym/subtaskbench.online.125',
+    'browsergym/subtaskbench.online.126',
+    'browsergym/subtaskbench.online.127',
+    'browsergym/subtaskbench.online.128',
+    'browsergym/subtaskbench.online.129',
+    'browsergym/subtaskbench.online.130',
+    'browsergym/subtaskbench.online.131',
+    'browsergym/subtaskbench.online.132',
+    'browsergym/subtaskbench.online.133',
+    'browsergym/subtaskbench.online.134',
+    'browsergym/subtaskbench.online.135',
+    'browsergym/subtaskbench.online.136',
+    'browsergym/subtaskbench.online.137',
+    'browsergym/subtaskbench.online.138',
+    'browsergym/subtaskbench.online.139',
+    'browsergym/subtaskbench.online.140',
+    'browsergym/subtaskbench.online.141',
+    'browsergym/subtaskbench.online.142',
+    'browsergym/subtaskbench.online.143',
+    'browsergym/subtaskbench.online.144',
+    'browsergym/subtaskbench.online.145',
+    'browsergym/subtaskbench.online.146',
+    'browsergym/subtaskbench.online.147',
+    'browsergym/subtaskbench.online.148',
+    'browsergym/subtaskbench.online.149',
+    'browsergym/subtaskbench.online.150',
+    'browsergym/subtaskbench.online.151',
+    'browsergym/subtaskbench.online.152',
+    'browsergym/subtaskbench.online.153',
+    'browsergym/subtaskbench.online.154',
+    'browsergym/subtaskbench.online.155',
+    'browsergym/subtaskbench.online.156',
+    'browsergym/subtaskbench.online.157',
+    'browsergym/subtaskbench.online.158',
+    'browsergym/subtaskbench.online.159',
+    'browsergym/subtaskbench.online.160',
+    'browsergym/subtaskbench.online.161',
+    'browsergym/subtaskbench.online.162',
+    'browsergym/subtaskbench.online.163',
+    'browsergym/subtaskbench.online.164',
+    'browsergym/subtaskbench.online.165',
+    'browsergym/subtaskbench.online.166',
+    'browsergym/subtaskbench.online.167',
+    'browsergym/subtaskbench.online.168',
+    'browsergym/subtaskbench.online.169',
+    'browsergym/subtaskbench.online.170',
+    'browsergym/subtaskbench.online.171',
+    'browsergym/subtaskbench.online.172',
+    'browsergym/subtaskbench.online.173',
+    'browsergym/subtaskbench.online.174',
+    'browsergym/subtaskbench.online.175',
+    'browsergym/subtaskbench.online.176',
+    'browsergym/subtaskbench.online.177',
+    'browsergym/subtaskbench.online.178',
+    'browsergym/subtaskbench.online.179',
+    'browsergym/subtaskbench.online.180',
+    'browsergym/subtaskbench.online.181',
+    'browsergym/subtaskbench.online.182',
+    'browsergym/subtaskbench.online.183',
+    'browsergym/subtaskbench.online.184',
+    'browsergym/subtaskbench.online.185',
+    'browsergym/subtaskbench.online.186',
+    'browsergym/subtaskbench.online.187',
+    'browsergym/subtaskbench.online.188',
+    #'browsergym/subtaskbench.online.189', # this one is broken
+    'browsergym/subtaskbench.online.190',
+    'browsergym/subtaskbench.online.191',
+    'browsergym/subtaskbench.online.192',
+    'browsergym/subtaskbench.online.193',
+    'browsergym/subtaskbench.online.194',
+    'browsergym/subtaskbench.online.195',
+    'browsergym/subtaskbench.online.196',
+    'browsergym/subtaskbench.online.197',
+    'browsergym/subtaskbench.online.198',
+    'browsergym/subtaskbench.online.199',
+    'browsergym/subtaskbench.online.200',
+    'browsergym/subtaskbench.online.201',
+    'browsergym/subtaskbench.online.202',
+    'browsergym/subtaskbench.online.203',
+    'browsergym/subtaskbench.online.204',
+    'browsergym/subtaskbench.online.205',
+    'browsergym/subtaskbench.online.206',
+    'browsergym/subtaskbench.online.207',
+    'browsergym/subtaskbench.online.208',
+    'browsergym/subtaskbench.online.209',
+    'browsergym/subtaskbench.online.210',
+    'browsergym/subtaskbench.online.211',
+    'browsergym/subtaskbench.online.212',
+    'browsergym/subtaskbench.online.213',
+    'browsergym/subtaskbench.online.214',
+    'browsergym/subtaskbench.online.215',
+    'browsergym/subtaskbench.online.216',
+    'browsergym/subtaskbench.online.217',
+    'browsergym/subtaskbench.online.218',
+    'browsergym/subtaskbench.online.219',
+    'browsergym/subtaskbench.online.220',
+    'browsergym/subtaskbench.online.221',
+    'browsergym/subtaskbench.online.222',
+    'browsergym/subtaskbench.online.223',
+    'browsergym/subtaskbench.online.224',
+    'browsergym/subtaskbench.online.225',
+    'browsergym/subtaskbench.online.226',
+    'browsergym/subtaskbench.online.227',
+    'browsergym/subtaskbench.online.228',
+]
+#shuffle the CHENGS_128_SET
+random.shuffle(CHENGS_128_SET)
 
 OVERFIT_1_TASK = [
     'browsergym/subtaskbench.online.61',
@@ -106,15 +240,15 @@ if __name__ == '__main__':
     elif args.task_set == 'select_one_from_task_set':
         task_set = EXP_10_SET
         task_set = [task_set[args.task_index]] * 8
+    elif args.task_set == 'chengs_128_set':
+        task_set = CHENGS_128_SET
     else:
         raise ValueError(f"Invalid task set: {args.task_set}")
 
     def create_subtask_data(start_idx, size, split):
-        del start_idx, size
-
         data_list = []
 
-        for idx, env_name in enumerate(task_set):
+        for idx, env_name in enumerate(task_set[start_idx:start_idx+size]):
             data = {
                 "data_source": "subtask",
                 "prompt": [{
