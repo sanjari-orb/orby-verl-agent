@@ -238,7 +238,7 @@ if __name__ == '__main__':
         test_set = EXP_10_NO_SLIDER_SET
     elif args.task_set == 'chengs_128_set':
         # Only split Cheng's dataset for now.
-        train_set = CHENGS_128_SET[0:args.train_data_size)
+        train_set = CHENGS_128_SET[0:args.train_data_size]
         test_set = CHENGS_128_SET[args.train_data_size:args.train_data_size+args.val_data_size]
     else:
         raise ValueError(f"Invalid task set: {args.task_set}")
