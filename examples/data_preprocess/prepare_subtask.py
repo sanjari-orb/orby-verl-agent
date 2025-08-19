@@ -116,6 +116,11 @@ if __name__ == '__main__':
     elif args.task_set == 'exp_10_no_slider_set':
         train_set = EXP_10_NO_SLIDER_SET
         test_set = EXP_10_NO_SLIDER_SET
+    elif args.task_set == 'select_one_from_task_set':
+        train_set = EXP_10_SET
+        train_set = [train_set[args.task_index]] * 8
+        test_set = EXP_10_SET
+        test_set = [test_set[args.task_index]] * 8
     elif args.task_set == 'chengs_128_set':
         # Only split Cheng's dataset for now.
         train_set = CHENGS_128_SET[0:args.train_data_size]
