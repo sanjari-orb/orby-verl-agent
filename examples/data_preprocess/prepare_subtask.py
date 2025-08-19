@@ -226,29 +226,34 @@ if __name__ == '__main__':
     args = parser.parse_args()
 
     if args.task_set == 'legacy_1_task':
-        task_set = LEGACY_1_TASK
+        train_set = LEGACY_1_TASK
+        test_set = LEGACY_1_TASK
     elif args.task_set == 'overfit_1_task':
-        task_set = OVERFIT_1_TASK
+        train_set = OVERFIT_1_TASK
+        test_set = OVERFIT_1_TASK
     elif args.task_set == 'overfit_2_task':
-        task_set = OVERFIT_2_TASK
+        train_set = OVERFIT_2_TASK
+        test_set = OVERFIT_2_TASK
     elif args.task_set == 'overfit_4_task':
-        task_set = OVERFIT_4_TASK
+        train_set = OVERFIT_4_TASK
+        test_set = OVERFIT_4_TASK
     elif args.task_set == 'exp_10_set':
-        task_set = EXP_10_SET
+        train_set = EXP_10_SET
+        test_set = EXP_10_SET
     elif args.task_set == 'exp_10_no_slider_set':
-        task_set = EXP_10_NO_SLIDER_SET
-    elif args.task_set == 'select_one_from_task_set':
-        task_set = EXP_10_SET
-        task_set = [task_set[args.task_index]] * 8
+        train_set = EXP_10_NO_SLIDER_SET
+        test_set = EXP_10_NO_SLIDER_SET
     elif args.task_set == 'chengs_128_set':
-        task_set = CHENGS_128_SET
+        # Only split Cheng's dataset for now.
+        train_set = CHENGS_128_SET[0:args.train_data_size]
+        test_set = CHENGS_128_SET[args.train_data_size:args.train_data_size+args.val_data_size]
     else:
         raise ValueError(f"Invalid task set: {args.task_set}")
 
-    def create_subtask_data(start_idx, size, split):
+    def create_subtask_data(dataset, split):
         data_list = []
 
-        for idx, env_name in enumerate(task_set):
+        for idx, env_name in enumerate(dataset):
             data = {
                 "data_source": "subtask",
                 "prompt": [{
@@ -266,8 +271,8 @@ if __name__ == '__main__':
         return data_list
 
     # Create train and test datasets
-    train_data = create_subtask_data(0, args.train_data_size, 'train')
-    test_data = create_subtask_data(args.train_data_size, args.val_data_size, 'test')
+    train_data = create_subtask_data(train_set, 'train')
+    test_data = create_subtask_data(test_set, 'test')
 
     # Convert to datasets
     train_dataset = datasets.Dataset.from_pandas(pd.DataFrame(train_data))
