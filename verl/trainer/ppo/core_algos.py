@@ -490,7 +490,7 @@ def compute_policy_loss(
         clip_pg_losses2 = torch.min(pg_losses3, clip_pg_losses1)
         pg_clipfrac_lower = verl_F.masked_mean(torch.gt(clip_pg_losses1, pg_losses3) * (advantages < 0).float(), response_mask)
     else:
-        pg_clipfrac_lower = 0.0
+        pg_clipfrac_lower = torch.tensor(0.0)
         clip_pg_losses2 = clip_pg_losses1
 
     pg_losses = torch.where(advantages < 0, clip_pg_losses2, clip_pg_losses1)
