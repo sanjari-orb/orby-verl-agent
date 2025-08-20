@@ -719,34 +719,65 @@ class RayPPOTrainer:
 
         for attempt in range(self._max_consecutive_timeouts):
             try:
-                # Extract env_names from extra_info if available
-                # Try to get extra_info from the batch
-                extra_info_list = gen_batch.non_tensor_batch.get('extra_info', [])
-                env_names = [info.get('env_name') for info in extra_info_list]
-                
-                # Recreate environments after timeout/error
-                try:
-                    if is_train:
-                        self._close_and_recreate_training_environments(forced=True, env_names=env_names)
-                    else:
-                        self._close_and_recreate_validation_environments(forced=True, env_names=env_names)
-                except Exception as recreate_error:
-                    print(f"Warning: Error recreating {timeout_type} environments: {recreate_error}")
-
-                envs = self.envs if is_train else self.val_envs
-                
                 # Execute multi-turn loop with timeout protection
                 debug_dir = getattr(self.config.data, 'debug_dir', None)
                 if debug_dir is not None:
                     debug_dir = os.path.join(debug_dir, f"{mode}/step_{self.global_steps}")
-                result = self.traj_collector.multi_turn_loop(
-                    gen_batch=gen_batch,
-                    actor_rollout_wg=actor_rollout_wg,
-                    envs=envs,
-                    is_train=is_train,
-                    debug_dir=debug_dir,
-                    timing_raw=timing_raw
-                )
+
+                if self.config.env.rollout.n > 1:
+                    original_size = len(gen_batch)
+                    gen_batch = gen_batch.repeat(self.config.env.rollout.n)
+                    print(f"Repeated gen_batch from size {original_size} to {len(gen_batch)} (rollout.n={self.config.env.rollout.n}) for {mode}")
+                    
+                # Split batch using make_iterator API
+                world_size = actor_rollout_wg.world_size
+                batch_size = len(gen_batch)
+                
+                # Ensure batch size is divisible by world_size
+                if batch_size % world_size != 0:
+                    raise ValueError(f"gen_batch size ({batch_size}) must be divisible by actor_rollout_wg.world_size ({world_size})")
+                
+                # Use slice to split the batch
+                results = []
+                num_sub_batches = batch_size // world_size
+                
+                for batch_idx in range(num_sub_batches):
+                    start_idx = batch_idx * world_size
+                    end_idx = start_idx + world_size
+                    
+                    print(f"Processing sub-batch {batch_idx + 1}/{num_sub_batches} (indices {start_idx}:{end_idx}) for {mode}")
+                    
+                    # Create sub-batch using slice method
+                    sub_batch = gen_batch.slice(start_idx, end_idx)
+                    
+                    # Extract env_names from extra_info for this sub-batch
+                    extra_info_list = sub_batch.non_tensor_batch.get('extra_info', [])
+                    env_names = [info.get('env_name') for info in extra_info_list]
+
+                    # Recreate environments for this sub-batch
+                    try:
+                        if is_train:
+                            self._close_and_recreate_training_environments(forced=True, env_names=env_names)
+                        else:
+                            self._close_and_recreate_validation_environments(forced=True, env_names=env_names)
+                    except Exception as recreate_error:
+                        print(f"Warning: Error recreating {mode} environments for sub-batch {batch_idx + 1}: {recreate_error}")
+
+                    envs = self.envs if is_train else self.val_envs
+                    
+                    sub_result = self.traj_collector.multi_turn_loop(
+                        gen_batch=sub_batch,
+                        actor_rollout_wg=actor_rollout_wg,
+                        envs=envs,
+                        is_train=is_train,
+                        debug_dir=debug_dir,
+                        timing_raw=timing_raw
+                    )
+                    print(f"Completed sub-batch {batch_idx + 1}/{num_sub_batches}")
+                    results.append(sub_result)
+                
+                # Combine all results
+                result = DataProto.concat(results)
                     
                 # Reset consecutive timeout counter on success
                 if is_train:

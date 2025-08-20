@@ -676,8 +676,6 @@ class SubtaskMultiProcessEnv(gym.Env):
     def __init__(
         self,
         seed: int = 0,
-        env_num: int = 1,
-        group_n: int = 1,
         is_train: bool = True,
         env_kwargs: Dict[str, Any] = None,
         env_names: List[str] = None,
@@ -693,13 +691,8 @@ class SubtaskMultiProcessEnv(gym.Env):
         if not ray.is_initialized():
             ray.init()
 
-        if not is_train:
-            # Only use group 1 for eval
-            group_n = 1
-
-        self.group_n = group_n
-        self.env_num = env_num
-        self.num_processes = env_num * group_n
+        self.env_num = len(env_names)
+        self.num_processes = self.env_num
         self.is_train = is_train
         self._rng = np.random.RandomState(seed)
 
@@ -753,8 +746,7 @@ class SubtaskMultiProcessEnv(gym.Env):
         for i in range(self.env_num):
             env_idx = i # self._rng.choice(self.env_indices)
             env_name = self.available_envs[env_idx]
-            # Repeat for group_n workers
-            selected_envs.extend([env_name] * self.group_n)
+            selected_envs.append(env_name)
 
         # Send reset commands to all workers
         futures = []
@@ -937,8 +929,6 @@ class SubtaskMultiProcessEnv(gym.Env):
 
 def build_subtask_envs(
     seed: int = 0,
-    env_num: int = 1,
-    group_n: int = 1,
     is_train: bool = True,
     env_kwargs: Dict[str, Any] = None,
     env_names: List[str] = None,
@@ -946,8 +936,6 @@ def build_subtask_envs(
     """Build subtask environments compatible with verl-agent training."""
     return SubtaskMultiProcessEnv(
         seed=seed,
-        env_num=env_num,
-        group_n=group_n,
         is_train=is_train,
         env_kwargs=env_kwargs,
         env_names=env_names,

@@ -670,11 +670,6 @@ def make_training_envs(config, env_names=None):
     if "subtask" not in config.env.env_name.lower():
         raise ValueError("make_training_envs currently only supports subtask environments")
     
-    # check if config.env.rollout.n is an integer
-    if not isinstance(config.env.rollout.n, int):
-        raise ValueError("config.env.rollout.n should be an integer")
-    group_n = config.env.rollout.n if config.env.rollout.n > 0 else 1
-    
     from agent_system.environments.env_package.subtask import build_subtask_envs
     
     env_kwargs = {
@@ -687,8 +682,6 @@ def make_training_envs(config, env_names=None):
     
     _envs = build_subtask_envs(
         seed=config.env.seed,
-        env_num=config.data.train_batch_size,
-        group_n=group_n,
         is_train=True,
         env_kwargs=env_kwargs,
         env_names=env_names
@@ -717,8 +710,6 @@ def make_val_envs(config, env_names=None):
     
     _val_envs = build_subtask_envs(
         seed=config.env.seed + 1000,
-        env_num=config.data.val_batch_size,
-        group_n=1,
         is_train=False,
         env_kwargs=env_kwargs,
         env_names=env_names
