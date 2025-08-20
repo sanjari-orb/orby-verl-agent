@@ -19,8 +19,8 @@ command: |
   export TASK_INDEX=0
 
   # Total env #: TRAIN_DATA_SIZE * ENV_ROLLOUT_N
-  export TRAIN_DATA_SIZE=1
-  export ENV_ROLLOUT_N=8
+  export TRAIN_DATA_SIZE=8
+  export ENV_ROLLOUT_N=1
 
   # Total env #: VAL_DATA_SIZE, rollout_n=1 by default for validation
   export VAL_DATA_SIZE=8
