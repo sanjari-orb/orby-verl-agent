@@ -49,12 +49,6 @@ LEGACY_1_TASK = [
 OVERFIT_2_TASK = [
     'browsergym/subtaskbench.online.61',
     'browsergym/subtaskbench.online.44',
-    'browsergym/subtaskbench.online.61',
-    'browsergym/subtaskbench.online.44',
-    'browsergym/subtaskbench.online.61',
-    'browsergym/subtaskbench.online.44',
-    'browsergym/subtaskbench.online.61',
-    'browsergym/subtaskbench.online.44',
 ]
 
 OVERFIT_4_TASK = [
