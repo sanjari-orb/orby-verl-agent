@@ -742,7 +742,7 @@ class SubtaskMultiProcessEnv(gym.Env):
         # Initialize prompt builders - one per environment
         self.prompt_builders = []
         for i in range(self.num_processes):
-            prompt_builder = SubtaskPromptBuilder()
+            prompt_builder = SubtaskPromptBuilder(agent_version=self.agent_version)
             self.prompt_builders.append(prompt_builder)
 
         # Use provided env_names or empty list
