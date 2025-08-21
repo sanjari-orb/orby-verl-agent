@@ -396,7 +396,7 @@ class DataParallelPPOActor(BasePPOActor):
                         cliprange_high=clip_ratio_high,
                         clip_ratio_c=clip_ratio_c,
                         loss_agg_mode=loss_agg_mode,
-                        use_clip_ratio_c=self.config.use_clip_ratio_c,
+                        use_clip_ratio_c=self.config.get("use_clip_ratio_c", True),
                     )
 
                     if entropy_coeff != 0:
