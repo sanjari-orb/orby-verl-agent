@@ -252,14 +252,11 @@ class SubtaskPromptBuilder:
         variables = self._prepare_prompt_variables(obs)
 
         if self.agent_version == "sva_v3":
-            prompts = prompts_v3
+            prompt, images = prompts_v3.render(**variables, block="executor")
         elif self.agent_version == "sva_v4":
-            prompts = prompts_v4
+            prompt, images = prompts_v4.render(**variables)
         else:
             raise ValueError(f"Unsupported agent verion: {self.agent_version}")
-
-        # Use prompt rendering to create the executor prompt
-        prompt, images = prompts.render(**variables, block="executor")
 
         # Convert to messages format
         messages = prompt_to_messages(prompt, images=images)
