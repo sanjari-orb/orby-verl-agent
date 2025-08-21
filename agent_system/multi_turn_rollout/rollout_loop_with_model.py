@@ -427,17 +427,18 @@ class TrajectoryCollectorWithModel:
         # Initialize trajectory collection
         lenght_obs = len(obs)
 
-        if len(gen_batch.batch) != lenght_obs and self.config.env.rollout.n > 0:
-            gen_batch = gen_batch.repeat(
-                repeat_times=self.config.env.rollout.n, interleave=True
-            )
+        # We do repeat in ray_trainer.py
+        # if len(gen_batch.batch) != lenght_obs and self.config.env.rollout.n > 0:
+        #     gen_batch = gen_batch.repeat(
+        #         repeat_times=self.config.env.rollout.n, interleave=True
+        #     )
         assert (
             len(gen_batch.batch) == lenght_obs
         ), f"gen_batch size {len(gen_batch.batch)} does not match obs size {lenght_obs}"
 
         batch_size = len(gen_batch.batch["input_ids"])
-        batch_output = None
 
+        # TODO: check correctness for GRPO.
         if self.config.env.rollout.n > 0:  # env grouping
             uid_batch = []
             for i in range(batch_size):

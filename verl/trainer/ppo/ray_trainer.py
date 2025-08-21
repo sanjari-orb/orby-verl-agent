@@ -724,7 +724,7 @@ class RayPPOTrainer:
                 if debug_dir is not None:
                     debug_dir = os.path.join(debug_dir, f"{mode}/step_{self.global_steps}")
 
-                if self.config.env.rollout.n > 1:
+                if self.config.env.rollout.n > 1 and is_train:
                     original_size = len(gen_batch)
                     gen_batch = gen_batch.repeat(self.config.env.rollout.n)
                     print(f"Repeated gen_batch from size {original_size} to {len(gen_batch)} (rollout.n={self.config.env.rollout.n}) for {mode}")
