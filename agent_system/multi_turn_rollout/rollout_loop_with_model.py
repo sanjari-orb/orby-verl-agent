@@ -330,6 +330,68 @@ class TrajectoryCollectorWithModel:
         gen_batch_output = DataProto.from_single_dict(data=collate_fn(effective_batch))
         return gen_batch_output
 
+    def _process_sva_v3_step(self, envs, obs, gen_batch, actor_rollout_wg, timing_raw):
+        """
+        Original 4-step processing with reward model and executor model.
+        
+        Returns:
+            tuple: (rm_responses, rm_batch_output, executor_responses, executor_batch_output, rm_batch, executor_batch, rm_prompts, executor_prompts)
+        """
+        # Step 1: Generate reward model responses for all environments
+        with _timer("step1_reward_model_call", timing_raw):
+            rm_prompts = envs.envs.build_reward_model_prompts(obs)
+            rm_batch = self.preprocess_batch(gen_batch=gen_batch, obs=rm_prompts)
+            rm_batch_input = self._prepare_batch_for_generation(rm_batch, gen_batch)
+            rm_batch_output = actor_rollout_wg.generate_sequences(rm_batch_input)
+            rm_responses = self.tokenizer.batch_decode(
+                rm_batch_output.batch["responses"], skip_special_tokens=True
+            )
+
+        # Step 2: Generate executor responses for all environments
+        with _timer("step2_executor_call", timing_raw):
+            executor_prompts = envs.envs.build_executor_prompts(obs)
+            executor_batch = self.preprocess_batch(
+                gen_batch=gen_batch, obs=executor_prompts
+            )
+            executor_batch_input = self._prepare_batch_for_generation(
+                executor_batch, gen_batch
+            )
+            executor_batch_output = actor_rollout_wg.generate_sequences(
+                executor_batch_input
+            )
+            executor_responses = self.tokenizer.batch_decode(
+                executor_batch_output.batch["responses"], skip_special_tokens=True
+            )
+            
+        return rm_responses, rm_batch_output, executor_responses, executor_batch_output, rm_batch, executor_batch, rm_prompts, executor_prompts
+
+    def _process_sva_v4_step(self, envs, obs, gen_batch, actor_rollout_wg, timing_raw):
+        """
+        New sva_v4 design: only executor model, no reward model.
+        
+        Returns:
+            tuple: (rm_responses, rm_batch_output, executor_responses, executor_batch_output, rm_batch, executor_batch, rm_prompts, executor_prompts)
+                   rm_responses, rm_batch_output, rm_batch, and rm_prompts will be None for sva_v4
+        """
+        # Step 1: Generate executor responses for all environments (no reward model)
+        with _timer("step1_executor_call", timing_raw):
+            executor_prompts = envs.envs.build_executor_prompts(obs)
+            executor_batch = self.preprocess_batch(
+                gen_batch=gen_batch, obs=executor_prompts
+            )
+            executor_batch_input = self._prepare_batch_for_generation(
+                executor_batch, gen_batch
+            )
+            executor_batch_output = actor_rollout_wg.generate_sequences(
+                executor_batch_input
+            )
+            executor_responses = self.tokenizer.batch_decode(
+                executor_batch_output.batch["responses"], skip_special_tokens=True
+            )
+            
+        # No reward model in sva_v4, return None for rm_responses, rm_batch_output, rm_batch, and rm_prompts
+        return None, None, executor_responses, executor_batch_output, None, executor_batch, None, executor_prompts
+
     def vanilla_multi_turn_loop(
         self,
         gen_batch: DataProto,
@@ -416,30 +478,18 @@ class TrajectoryCollectorWithModel:
         for _step in range(self.config.env.max_steps):
             active_masks = np.logical_not(is_done)
 
-            # Step 1: Generate reward model responses for all environments
-            with _timer("step1_reward_model_call", timing_raw):
-                rm_prompts = envs.envs.build_reward_model_prompts(obs)
-                rm_batch = self.preprocess_batch(gen_batch=gen_batch, obs=rm_prompts)
-                rm_batch_input = self._prepare_batch_for_generation(rm_batch, gen_batch)
-                rm_batch_output = actor_rollout_wg.generate_sequences(rm_batch_input)
-                rm_responses = self.tokenizer.batch_decode(
-                    rm_batch_output.batch["responses"], skip_special_tokens=True
+            # Check version from envs to determine which processing method to use
+            version = getattr(envs.envs, 'agent_version', 'sva_v3')
+            
+            if version == 'sva_v4':
+                # New sva_v4 design: only executor model, no reward model
+                rm_responses, rm_batch_output, executor_responses, executor_batch_output, rm_batch, executor_batch, rm_prompts, executor_prompts = self._process_sva_v4_step(
+                    envs, obs, gen_batch, actor_rollout_wg, timing_raw
                 )
-
-            # Step 2: Generate executor responses for all environments
-            with _timer("step2_executor_call", timing_raw):
-                executor_prompts = envs.envs.build_executor_prompts(obs)
-                executor_batch = self.preprocess_batch(
-                    gen_batch=gen_batch, obs=executor_prompts
-                )
-                executor_batch_input = self._prepare_batch_for_generation(
-                    executor_batch, gen_batch
-                )
-                executor_batch_output = actor_rollout_wg.generate_sequences(
-                    executor_batch_input
-                )
-                executor_responses = self.tokenizer.batch_decode(
-                    executor_batch_output.batch["responses"], skip_special_tokens=True
+            else:
+                # Original sva_v3 design: both reward model and executor model
+                rm_responses, rm_batch_output, executor_responses, executor_batch_output, rm_batch, executor_batch, rm_prompts, executor_prompts = self._process_sva_v3_step(
+                    envs, obs, gen_batch, actor_rollout_wg, timing_raw
                 )
 
             # Step 3: Parse responses and prepare actions
@@ -450,65 +500,98 @@ class TrajectoryCollectorWithModel:
                 executor_action_list = []
                 executor_indices = []
 
-                for i, rm_response in enumerate(rm_responses):
-                    try:
-                        # Parse reward model response
-                        parsed_rm_response = self._parse_reward_model_response(
-                            rm_response
-                        )
-                        should_end_batch.append(parsed_rm_response.should_end)
-
-                        if parsed_rm_response.should_end:
-                            # Use reward model response to create final action
-                            try:
-                                final_action = (
-                                    self._create_action_from_reward_model_response(
-                                        parsed_rm_response
-                                    )
+                if rm_responses is None:
+                    # sva_v4: Only executor responses, no reward model
+                    for i, executor_response in enumerate(executor_responses):
+                        try:
+                            # Parse executor response to extract thinking and action
+                            parsed_executor_response = self._parse_model_response(
+                                executor_response
+                            )
+                            # Convert parsed action to BrowserGym format
+                            executor_action = (
+                                self._convert_response_to_browsergym_action(
+                                    parsed_executor_response.action
                                 )
-                            except:
-                                print(
-                                    f"Parse RM final action error: {parsed_rm_response}"
-                                )
-                                final_action = None
-
-                            actions.append(final_action)
-                        else:
-                            try:
-                                # Parse executor response to extract thinking and action
-                                parsed_executor_response = self._parse_model_response(
-                                    executor_responses[i]
-                                )
-                                # Convert parsed action to BrowserGym format
-                                executor_action = (
-                                    self._convert_response_to_browsergym_action(
-                                        parsed_executor_response.action
-                                    )
-                                )
-                            except:
-                                print(
-                                    f"Parse executor response error: {executor_responses[i]}"
-                                )
-                                parsed_executor_response = ExecutorResponse(
-                                    thinking=None, action=None
-                                )
-                                executor_action = None
-
+                            )
                             actions.append(executor_action)
+                            should_end_batch.append(False)  # Never end early in sva_v4
 
-                            # Store executor data for history update (only for executor responses)
+                            # Store executor data for history update
                             executor_thinking_list.append(
                                 parsed_executor_response.thinking
                             )
                             executor_action_list.append(
                                 parsed_executor_response.action
-                            )  # Use original action string, not converted
+                            )
                             executor_indices.append(i)
-                    except:
-                        actions.append(None)
-                        executor_thinking_list.append(None)
-                        executor_action_list.append(None)
-                        print(f"Parse reward model response error: {rm_response}")
+                        except:
+                            print(f"Parse executor response error: {executor_response}")
+                            actions.append(None)
+                            should_end_batch.append(False)
+                            executor_thinking_list.append(None)
+                            executor_action_list.append(None)
+                else:
+                    # sva_v3: Original logic with reward model and executor
+                    for i, rm_response in enumerate(rm_responses):
+                        try:
+                            # Parse reward model response
+                            parsed_rm_response = self._parse_reward_model_response(
+                                rm_response
+                            )
+                            should_end_batch.append(parsed_rm_response.should_end)
+
+                            if parsed_rm_response.should_end:
+                                # Use reward model response to create final action
+                                try:
+                                    final_action = (
+                                        self._create_action_from_reward_model_response(
+                                            parsed_rm_response
+                                        )
+                                    )
+                                except:
+                                    print(
+                                        f"Parse RM final action error: {parsed_rm_response}"
+                                    )
+                                    final_action = None
+
+                                actions.append(final_action)
+                            else:
+                                try:
+                                    # Parse executor response to extract thinking and action
+                                    parsed_executor_response = self._parse_model_response(
+                                        executor_responses[i]
+                                    )
+                                    # Convert parsed action to BrowserGym format
+                                    executor_action = (
+                                        self._convert_response_to_browsergym_action(
+                                            parsed_executor_response.action
+                                        )
+                                    )
+                                except:
+                                    print(
+                                        f"Parse executor response error: {executor_responses[i]}"
+                                    )
+                                    parsed_executor_response = ExecutorResponse(
+                                        thinking=None, action=None
+                                    )
+                                    executor_action = None
+
+                                actions.append(executor_action)
+
+                                # Store executor data for history update (only for executor responses)
+                                executor_thinking_list.append(
+                                    parsed_executor_response.thinking
+                                )
+                                executor_action_list.append(
+                                    parsed_executor_response.action
+                                )  # Use original action string, not converted
+                                executor_indices.append(i)
+                        except:
+                            actions.append(None)
+                            executor_thinking_list.append(None)
+                            executor_action_list.append(None)
+                            print(f"Parse reward model response error: {rm_response}")
 
                 # Update prompt builders history only for executor responses
                 # Create full-sized lists with empty strings for non-executor responses
@@ -554,17 +637,18 @@ class TrajectoryCollectorWithModel:
                 len(rewards) == batch_size
             ), f"env should return rewards for all environments, got {len(rewards)} rewards for {batch_size} environments"
 
-            # Step 5: Add both reward model and executor batches to trajectory
+            # Step 5: Add batch(es) to trajectory
             with _timer("step5_add_to_trajectory", timing_raw):
-                # Prepare reward model batch for trajectory
-                rm_batch.non_tensor_batch["uid"] = uid_batch
-                rm_batch.non_tensor_batch["traj_uid"] = traj_uid
-                rm_batch.non_tensor_batch["active_masks"] = torch_to_numpy(
-                    active_masks, is_object=True
-                )
-                rm_batch.non_tensor_batch["is_action_valid"] = action_validity
-                rm_batch.non_tensor_batch["step_type"] = ["reward_model"] * batch_size
-                rm_batch = rm_batch.union(rm_batch_output)
+                if rm_batch_output is not None:
+                    # sva_v3: Add reward model batch for trajectory
+                    rm_batch.non_tensor_batch["uid"] = uid_batch
+                    rm_batch.non_tensor_batch["traj_uid"] = traj_uid
+                    rm_batch.non_tensor_batch["active_masks"] = torch_to_numpy(
+                        active_masks, is_object=True
+                    )
+                    rm_batch.non_tensor_batch["is_action_valid"] = action_validity
+                    rm_batch.non_tensor_batch["step_type"] = ["reward_model"] * batch_size
+                    rm_batch = rm_batch.union(rm_batch_output)
 
                 # Prepare executor batch for trajectory
                 executor_batch.non_tensor_batch["uid"] = uid_batch
@@ -579,21 +663,32 @@ class TrajectoryCollectorWithModel:
                 executor_batch = executor_batch.union(executor_batch_output)
 
                 # Convert to list format
-                rm_batch_list: list[dict] = to_list_of_dict(rm_batch)
                 executor_batch_list: list[dict] = to_list_of_dict(executor_batch)
+                
+                if rm_batch_output is not None:
+                    # sva_v3: Both reward model and executor batches
+                    rm_batch_list: list[dict] = to_list_of_dict(rm_batch)
+                    
+                    # Add batches to trajectory and update episode lengths
+                    for i in range(batch_size):
+                        # Only add to trajectory and update lengths if environment is still active
+                        if active_masks[i]:
+                            # Always add reward model step
+                            total_batch_list[i].append(rm_batch_list[i])
+                            episode_lengths[i] += 1
+                            total_infos[i].append(infos[i])
 
-                # Add batches to trajectory and update episode lengths
-                for i in range(batch_size):
-                    # Only add to trajectory and update lengths if environment is still active
-                    # and the worker is not marked as bad
-                    if active_masks[i]:
-                        # Always add reward model step
-                        total_batch_list[i].append(rm_batch_list[i])
-                        episode_lengths[i] += 1
-                        total_infos[i].append(infos[i])
-
-                        if not should_end_batch[i]:
-                            # Only add executor step if reward model didn't say should_end
+                            if not should_end_batch[i]:
+                                # Only add executor step if reward model didn't say should_end
+                                total_batch_list[i].append(executor_batch_list[i])
+                                episode_lengths[i] += 1
+                                total_infos[i].append(infos[i])
+                else:
+                    # sva_v4: Only executor batch
+                    for i in range(batch_size):
+                        # Only add to trajectory and update lengths if environment is still active
+                        if active_masks[i]:
+                            # Only add executor step
                             total_batch_list[i].append(executor_batch_list[i])
                             episode_lengths[i] += 1
                             total_infos[i].append(infos[i])
@@ -612,26 +707,43 @@ class TrajectoryCollectorWithModel:
                             truncated=False,  # Assuming truncated is handled differently
                         )
 
-                        # Build agent state from LLM interactions
-                        agent_state = self._build_agent_state_from_llm_interactions(
-                            rm_response=(
-                                rm_responses[i] if i < len(rm_responses) else ""
-                            ),
-                            executor_response=(
-                                executor_responses[i]
-                                if i < len(executor_responses)
-                                else ""
-                            ),
-                            rm_prompts=rm_prompts[i] if i < len(rm_prompts) else [],
-                            executor_prompts=(
-                                executor_prompts[i] if i < len(executor_prompts) else []
-                            ),
-                            should_end=(
-                                should_end_batch[i]
-                                if i < len(should_end_batch)
-                                else False
-                            ),
-                        )
+                        # Build agent state from LLM interactions based on version
+                        if version == 'sva_v4':
+                            # sva_v4: Only executor data, no reward model
+                            agent_state = self._build_agent_state_from_llm_interactions(
+                                rm_response="",  # No reward model in sva_v4
+                                executor_response=(
+                                    executor_responses[i]
+                                    if i < len(executor_responses)
+                                    else ""
+                                ),
+                                rm_prompts=[],  # No reward model prompts in sva_v4
+                                executor_prompts=(
+                                    executor_prompts[i] if i < len(executor_prompts) else []
+                                ),
+                                should_end=is_done[i],  # Use previous step is_done, as current step can be done.
+                            )
+                        else:
+                            # sva_v3: Both reward model and executor data
+                            agent_state = self._build_agent_state_from_llm_interactions(
+                                rm_response=(
+                                    rm_responses[i] if rm_responses and i < len(rm_responses) else ""
+                                ),
+                                executor_response=(
+                                    executor_responses[i]
+                                    if i < len(executor_responses)
+                                    else ""
+                                ),
+                                rm_prompts=rm_prompts[i] if rm_prompts and i < len(rm_prompts) else [],
+                                executor_prompts=(
+                                    executor_prompts[i] if i < len(executor_prompts) else []
+                                ),
+                                should_end=(
+                                    should_end_batch[i]
+                                    if i < len(should_end_batch)
+                                    else False
+                                ),
+                            )
 
                         # Record action data
                         action_data = record_utils.record_action_data_from_browser_gym_interaction(

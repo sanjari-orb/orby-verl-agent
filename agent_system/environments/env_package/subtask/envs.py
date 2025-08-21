@@ -41,7 +41,8 @@ try:
     from orby.digitalagent.actions.browsergym_actions import BrowserGymActions
     from browsergym.core.action.highlevel import HighLevelActionSet
     import browsergym.visualwebarena
-    from orby.digitalagent.prompts.default import sva_v3 as prompts
+    from orby.digitalagent.prompts.default import sva_v3 as prompts_v3
+    from orby.digitalagent.prompts.default import sva_v4 as prompts_v4
     from orby.digitalagent.agent.utils import prompt_to_messages
 
     DIGITAL_AGENT_AVAILABLE = True
@@ -62,7 +63,7 @@ def find_unused_port():
 class SubtaskPromptBuilder:
     """A prompt builder that creates text observations for subtask environments using copied SvaV3 functionality."""
 
-    def __init__(self, action_history_length: int = 2):
+    def __init__(self, action_history_length: int = 2, agent_version: str = "sva_v3"):
         if not DIGITAL_AGENT_AVAILABLE:
             raise ImportError(
                 "Digital agent components required for SubtaskPromptBuilder"
@@ -82,6 +83,8 @@ class SubtaskPromptBuilder:
             action_history_length if action_history_length >= 0 else -1
         )
 
+        self.agent_version = agent_version
+        
     def _create_history_str(self) -> tuple[dict, str]:
         """
         Create a string representation of the action history (copied from SvaV3).
@@ -236,7 +239,14 @@ class SubtaskPromptBuilder:
         """
         variables = self._prepare_prompt_variables(obs)
 
-        # Use SvaV3's prompt rendering to create the executor prompt
+        if self.agent_version == "sva_v3":
+            prompts = prompts_v3
+        elif self.agent_version == "sva_v4":
+            prompts = prompts_v4
+        else:
+            raise ValueError(f"Unsupported agent verion: {self.agent_version}")
+            
+        # Use prompt rendering to create the executor prompt
         prompt, images = prompts.render(**variables, block="executor")
 
         # Convert to messages format
@@ -263,7 +273,7 @@ class SubtaskPromptBuilder:
         variables = self._prepare_prompt_variables(obs)
 
         # Use SvaV3's prompt rendering to create the reward model prompt
-        prompt, images = prompts.render(**variables, block="reward_model")
+        prompt, images = prompts_v3.render(**variables, block="reward_model")
 
         # Convert to messages format
         messages = prompt_to_messages(prompt, images=images)
@@ -679,6 +689,7 @@ class SubtaskMultiProcessEnv(gym.Env):
         is_train: bool = True,
         env_kwargs: Dict[str, Any] = None,
         env_names: List[str] = None,
+        agent_version: str = "sva_v3",
     ):
         super().__init__()
 
@@ -691,6 +702,7 @@ class SubtaskMultiProcessEnv(gym.Env):
         if not ray.is_initialized():
             ray.init()
 
+        self.agent_version = agent_version
         self.env_num = len(env_names)
         self.num_processes = self.env_num
         self.is_train = is_train
@@ -932,6 +944,7 @@ def build_subtask_envs(
     is_train: bool = True,
     env_kwargs: Dict[str, Any] = None,
     env_names: List[str] = None,
+    agent_version: str = "sva_v3",
 ) -> SubtaskMultiProcessEnv:
     """Build subtask environments compatible with verl-agent training."""
     return SubtaskMultiProcessEnv(
@@ -939,4 +952,5 @@ def build_subtask_envs(
         is_train=is_train,
         env_kwargs=env_kwargs,
         env_names=env_names,
+        agent_version=agent_version
     )
