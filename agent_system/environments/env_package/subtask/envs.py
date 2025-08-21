@@ -84,6 +84,8 @@ class SubtaskPromptBuilder:
         )
 
         self.agent_version = agent_version
+        # Track total number of steps taken for correct step ID numbering
+        self.total_steps = 0
         
     def _create_history_str(self) -> tuple[dict, str]:
         """
@@ -98,17 +100,24 @@ class SubtaskPromptBuilder:
         if len(self.response_history) == 0:
             return image_dict, history_str
 
+        # Calculate the starting step ID based on total steps and current history length
+        # If we have truncated history, we need to start from the correct step number
+        start_step_id = self.total_steps - len(self.response_history) + 1
+
         # Follow SvaV3 logic: len(screenshot_history) - 1 should equal len(response_history)
         # because screenshot_history includes current screenshot
         for i, (screenshot, (thought, action)) in enumerate(
             zip(self.screenshot_history[:-1], self.response_history)
         ):
+            # Calculate correct step ID for this history entry
+            step_id = start_step_id + i
+            
             # Add the screenshot to the image dictionary for prompt rendering
-            image_name = f"screenshot_{i+1}"
+            image_name = f"screenshot_{step_id}"
             image_dict[image_name] = screenshot
 
             # Add the thought and action to the history string
-            history_str += f"Step {i+1}:\n"
+            history_str += f"Step {step_id}:\n"
             history_str += f"<image:{image_name}>"
             history_str += f"<thought>{thought}</thought>\n"
             history_str += f"<action>{action}</action>\n"
@@ -173,6 +182,8 @@ class SubtaskPromptBuilder:
             return
         if self.action_history_length != 0:
             self.response_history.append([thinking, action])
+            # Increment total step counter
+            self.total_steps += 1
             # Limit response history based on action_history_length
             if self.action_history_length > 0:
                 self.response_history = self.response_history[
@@ -189,6 +200,7 @@ class SubtaskPromptBuilder:
             self.goal = goal
         self.screenshot_history = []
         self.response_history = []
+        self.total_steps = 0
 
     def _process_image_entries_in_messages(
         self, messages: List[Dict[str, Any]]
@@ -245,7 +257,7 @@ class SubtaskPromptBuilder:
             prompts = prompts_v4
         else:
             raise ValueError(f"Unsupported agent verion: {self.agent_version}")
-            
+
         # Use prompt rendering to create the executor prompt
         prompt, images = prompts.render(**variables, block="executor")
 
