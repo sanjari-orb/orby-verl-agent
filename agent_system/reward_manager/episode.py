@@ -78,7 +78,7 @@ class EpisodeRewardManager:
             if self.normalize_by_length:
                 score = episode_rewards / episode_lengths
             elif self.reward_shape_by_step:
-                score = episode_rewards / (episode_lengths / (step_index + 1))
+                score = episode_rewards * (1 - (episode_lengths - step_index - 1) / 15)
             else:
                 score = episode_rewards
             reward_tensor[i, valid_response_length - 1] = torch.tensor(score, dtype=torch.float32, device=prompt_ids.device)

@@ -105,9 +105,7 @@ def compute_gae_advantage_return(
         advantages = torch.stack(advantages_reversed[::-1], dim=1)
 
         returns = advantages + values
-        print('Before whiten', advantages.min(), advantages.max(), advantages.mean(), advantages.std())
         advantages = verl_F.masked_whiten(advantages, response_mask)
-        print('After whiten', advantages.min(), advantages.max(), advantages.mean(), advantages.std())
     return advantages, returns
 
 
