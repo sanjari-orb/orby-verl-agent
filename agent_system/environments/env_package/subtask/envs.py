@@ -25,7 +25,9 @@ import logging
 import multiprocessing
 import queue
 import psutil
+import re
 from typing import List, Dict, Any, Optional, Tuple
+from PIL import Image, ImageDraw
 
 logger = logging.getLogger(__name__)
 
@@ -60,10 +62,107 @@ def find_unused_port():
     return port
 
 
+def parse_action_coordinates(action_str: str) -> List[Tuple[float, float]]:
+    """Parse coordinates from action strings.
+    
+    Args:
+        action_str: Action string like "click(324.5, 12)" or "drag_and_release(100, 200, 300, 400)"
+        
+    Returns:
+        List of (x, y) coordinate tuples. Empty list if no coordinates found.
+    """
+    if not action_str:
+        return []
+    
+    # Define patterns for actions with coordinates
+    coordinate_actions = {
+        'click': r'click\s*\(\s*([0-9.]+)\s*,\s*([0-9.]+)',
+        'hover': r'hover\s*\(\s*([0-9.]+)\s*,\s*([0-9.]+)',
+        'scroll': r'scroll\s*\(\s*([0-9.]+)\s*,\s*([0-9.]+)',
+        'type': r'type\s*\(\s*([0-9.]+)\s*,\s*([0-9.]+)',
+        'drag_and_release': r'drag_and_release\s*\(\s*([0-9.]+)\s*,\s*([0-9.]+)\s*,\s*([0-9.]+)\s*,\s*([0-9.]+)'
+    }
+    
+    coordinates = []
+    
+    for action_name, pattern in coordinate_actions.items():
+        matches = re.findall(pattern, action_str, re.IGNORECASE)
+        for match in matches:
+            if action_name == 'drag_and_release' and len(match) == 4:
+                # drag_and_release has two coordinate pairs: start (x1, y1) and end (x2, y2)
+                x1, y1, x2, y2 = map(float, match)
+                coordinates.append((x1, y1))
+                coordinates.append((x2, y2))
+            elif len(match) == 2:
+                # Other actions have single coordinate pair
+                x, y = map(float, match)
+                coordinates.append((x, y))
+    
+    return coordinates
+
+
+def plot_coordinates_on_screenshot(screenshot, coordinates: List[Tuple[float, float]]) -> Any:
+    """Plot coordinates as colored dots on a screenshot.
+    
+    Args:
+        screenshot: Screenshot numpy array
+        coordinates: List of (x, y) coordinate tuples
+        
+    Returns:
+        Modified screenshot numpy array with plotted coordinates
+    """
+    if not coordinates:
+        return screenshot
+    
+    try:
+        # Convert numpy array to PIL Image
+        if isinstance(screenshot, np.ndarray):
+            # Handle different numpy array formats
+            image = Image.fromarray(screenshot)
+        else:
+            # If already PIL Image, use it directly
+            image = screenshot
+        
+        # Convert to RGBA for transparency support
+        if image.mode != 'RGBA':
+            image = image.convert('RGBA')
+        
+        # Create drawing context
+        draw = ImageDraw.Draw(image)
+        
+        # Plot coordinates as colored dots
+        dot_radius = 5
+        for i, (x, y) in enumerate(coordinates):
+            # First coordinate: light red, second coordinate: light blue
+            color = (255, 182, 193, 128) if i == 0 else (173, 216, 230, 128)  # Semi-transparent light red/light blue
+            
+            # Draw circle
+            left = x - dot_radius
+            top = y - dot_radius
+            right = x + dot_radius
+            bottom = y + dot_radius
+            draw.ellipse([left, top, right, bottom], fill=color, outline=color)
+        
+        # Convert back to RGB with proper alpha blending
+        if image.mode == 'RGBA':
+            # Create RGB background from original screenshot
+            if isinstance(screenshot, np.ndarray):
+                background = Image.fromarray(screenshot).convert('RGB')
+            else:
+                background = screenshot.convert('RGB')
+            # Composite the RGBA image onto the original RGB background
+            image = Image.alpha_composite(background.convert('RGBA'), image).convert('RGB')
+        return np.asarray(image)
+            
+    except Exception as e:
+        logger.warning(f"Failed to plot coordinates on screenshot: {e}")
+        return screenshot
+
+
 class SubtaskPromptBuilder:
     """A prompt builder that creates text observations for subtask environments using copied SvaV3 functionality."""
 
-    def __init__(self, action_history_length: int = 2, agent_version: str = "sva_v3"):
+    def __init__(self, action_history_length: int = 2, agent_version: str = "sva_v3", plot_coordinates: bool = False):
         if not DIGITAL_AGENT_AVAILABLE:
             raise ImportError(
                 "Digital agent components required for SubtaskPromptBuilder"
@@ -86,10 +185,13 @@ class SubtaskPromptBuilder:
         self.agent_version = agent_version
         # Track total number of steps taken for correct step ID numbering
         self.total_steps = 0
+        # Control whether to plot coordinates on screenshots
+        self.plot_coordinates = plot_coordinates
         
     def _create_history_str(self) -> tuple[dict, str]:
         """
         Create a string representation of the action history (copied from SvaV3).
+        Now includes coordinate plotting on screenshots for actions with coordinates if enabled.
 
         Returns:
             tuple[dict, str]: The image dictionary and the history string
@@ -112,6 +214,12 @@ class SubtaskPromptBuilder:
             # Calculate correct step ID for this history entry
             step_id = start_step_id + i
             
+            # Plot coordinates on screenshot if coordinate plotting is enabled
+            if self.plot_coordinates:
+                coordinates = parse_action_coordinates(action)
+                if coordinates:
+                    screenshot = plot_coordinates_on_screenshot(screenshot, coordinates)
+            
             # Add the screenshot to the image dictionary for prompt rendering
             image_name = f"screenshot_{step_id}"
             image_dict[image_name] = screenshot
@@ -125,6 +233,10 @@ class SubtaskPromptBuilder:
 
         # Remove the last newline
         history_str = history_str.rstrip()
+        
+        # Add legend for coordinate dots if we have history and coordinate plotting is enabled
+        if history_str and self.plot_coordinates:
+            history_str = "Red dot: First coordinate, Blue dot: Second coordinate if present\n\n" + history_str
 
         return image_dict, history_str
 
@@ -699,6 +811,7 @@ class SubtaskMultiProcessEnv(gym.Env):
         env_kwargs: Dict[str, Any] = None,
         env_names: List[str] = None,
         agent_version: str = "sva_v3",
+        plot_coordinates: bool = False,
     ):
         super().__init__()
 
@@ -712,6 +825,7 @@ class SubtaskMultiProcessEnv(gym.Env):
             ray.init()
 
         self.agent_version = agent_version
+        self.plot_coordinates = plot_coordinates
         self.env_num = len(env_names)
         self.num_processes = self.env_num
         self.is_train = is_train
@@ -739,7 +853,10 @@ class SubtaskMultiProcessEnv(gym.Env):
         # Initialize prompt builders - one per environment
         self.prompt_builders = []
         for i in range(self.num_processes):
-            prompt_builder = SubtaskPromptBuilder(agent_version=self.agent_version)
+            prompt_builder = SubtaskPromptBuilder(
+                agent_version=self.agent_version, 
+                plot_coordinates=self.plot_coordinates
+            )
             self.prompt_builders.append(prompt_builder)
 
         # Use provided env_names or empty list
@@ -954,6 +1071,7 @@ def build_subtask_envs(
     env_kwargs: Dict[str, Any] = None,
     env_names: List[str] = None,
     agent_version: str = "sva_v3",
+    plot_coordinates: bool = False,
 ) -> SubtaskMultiProcessEnv:
     """Build subtask environments compatible with verl-agent training."""
     return SubtaskMultiProcessEnv(
@@ -961,5 +1079,6 @@ def build_subtask_envs(
         is_train=is_train,
         env_kwargs=env_kwargs,
         env_names=env_names,
-        agent_version=agent_version
+        agent_version=agent_version,
+        plot_coordinates=plot_coordinates
     )

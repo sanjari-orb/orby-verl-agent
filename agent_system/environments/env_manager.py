@@ -685,7 +685,8 @@ def make_training_envs(config, env_names):
         is_train=True,
         env_kwargs=env_kwargs,
         env_names=env_names,
-        agent_version=config.env.agent_version
+        agent_version=config.env.agent_version,
+        plot_coordinates=config.env.plot_coordinates
     )
     
     envs = SubtaskEnvironmentManager(_envs, None, config)
@@ -714,7 +715,8 @@ def make_val_envs(config, env_names):
         is_train=False,
         env_kwargs=env_kwargs,
         env_names=env_names,
-        agent_version=config.env.agent_version
+        agent_version=config.env.agent_version,
+        plot_coordinates=config.env.plot_coordinates
     )
     
     val_envs = SubtaskEnvironmentManager(_val_envs, None, config)
