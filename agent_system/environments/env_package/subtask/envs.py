@@ -133,15 +133,16 @@ def plot_coordinates_on_screenshot(screenshot, coordinates: List[Tuple[float, fl
         # Plot coordinates as colored dots
         dot_radius = 5
         for i, (x, y) in enumerate(coordinates):
-            # First coordinate: light red, second coordinate: light blue
-            color = (255, 182, 193, 128) if i == 0 else (173, 216, 230, 128)  # Semi-transparent light red/light blue
+            # First coordinate: lighter red, second coordinate: lighter blue
+            color = (220, 50, 50, 128) if i == 0 else (50, 50, 220, 128)  # Semi-transparent lighter red/blue
             
-            # Draw circle
-            left = x - dot_radius
-            top = y - dot_radius
-            right = x + dot_radius
-            bottom = y + dot_radius
-            draw.ellipse([left, top, right, bottom], fill=color, outline=color)
+            # Draw triangle pointing down
+            triangle_points = [
+                (x, y - dot_radius),  # top point
+                (x - dot_radius, y + dot_radius),  # bottom left
+                (x + dot_radius, y + dot_radius)   # bottom right
+            ]
+            draw.polygon(triangle_points, fill=color, outline=color)
         
         # Convert back to RGB with proper alpha blending
         if image.mode == 'RGBA':
@@ -236,7 +237,7 @@ class SubtaskPromptBuilder:
         
         # Add legend for coordinate dots if we have history and coordinate plotting is enabled
         if history_str and self.plot_coordinates:
-            history_str = "Red dot: First coordinate, Blue dot: Second coordinate if present\n\n" + history_str
+            history_str = "If present in screenshot, red triangle: first action coordinate, blue triangle: second action coordinate if present\n\n" + history_str
 
         return image_dict, history_str
 
