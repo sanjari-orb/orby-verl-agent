@@ -251,11 +251,8 @@ class SubtaskPromptBuilder:
             screenshots: List of last action_history_length screenshots
         """
         # Extract goal and screenshot from observation
-        goal = obs.get("goal", "Complete the task")
-        screenshot = obs.get("screenshot", None)
-
-        if screenshot is None:
-            return {}, goal, []
+        goal = obs["goal"]
+        screenshot = obs["screenshot"]
 
         # Update the agent state similar to how SvaV3 does it
         self.goal = goal
@@ -291,6 +288,8 @@ class SubtaskPromptBuilder:
             action: The action from the agent response
         """
         if not thinking or not action:
+            # If the action is None, remove the last screenshot from the history
+            self.screenshot_history.pop(-1)
             return
         if self.action_history_length != 0:
             self.response_history.append([thinking, action])

@@ -769,7 +769,7 @@ class TrajectoryCollectorWithModel:
             reward_model_dones = np.array(should_end_batch, dtype=bool)
             is_done = np.logical_or(is_done, dones)
             is_done = np.logical_or(is_done, reward_model_dones)
-            is_done = np.logical_or(is_done, np.logical_not(action_validity))
+            # is_done = np.logical_or(is_done, np.logical_not(action_validity))
 
             # Update observations for next step
             obs = next_obs
