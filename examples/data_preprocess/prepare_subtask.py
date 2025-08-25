@@ -27,6 +27,9 @@ CHENGS_128_SET = [f'browsergym/subtaskbench.online.{i}' for i in range(100, 229)
 #shuffle the CHENGS_128_SET
 random.shuffle(CHENGS_128_SET)
 
+# Full eval set
+FULL_EVAL_SET = [f'browsergym/subtaskbench.online.{i}' for i in range(0, 239) if i != 189]
+
 # Training set env names
 FULL_TRAIN_SET = [f'browsergym/subtaskbench.online_train.{i}' for i in range(0, 1443)]
 TRAIN_DOC_TEST_SET = [f'browsergym/subtaskbench.online_train.{i}' for i in range(0, 244)]
@@ -130,6 +133,9 @@ if __name__ == '__main__':
     elif args.task_set == 'dropdown_set':
         train_set = DROPDOWN_SET
         test_set = DROPDOWN_SET
+    elif args.task_set == 'full_eval_set':
+        train_set = FULL_EVAL_SET
+        test_set = FULL_EVAL_SET
     else:
         raise ValueError(f"Invalid task set: {args.task_set}")
 
