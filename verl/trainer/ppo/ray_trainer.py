@@ -895,14 +895,14 @@ class RayPPOTrainer:
 
                 if self.config.env.rollout.n > 1 and is_train:
                     original_size = len(gen_batch)
-                    gen_batch = gen_batch.repeat(self.config.env.rollout.n)
+                    repeated_gen_batch = gen_batch.repeat(self.config.env.rollout.n)
                     print(
-                        f"Repeated gen_batch from size {original_size} to {len(gen_batch)} (rollout.n={self.config.env.rollout.n}) for {mode}"
+                        f"Repeated gen_batch from size {original_size} to {len(repeated_gen_batch)} (rollout.n={self.config.env.rollout.n}) for {mode}"
                     )
 
                 # Split batch using make_iterator API
                 world_size = actor_rollout_wg.world_size
-                batch_size = len(gen_batch)
+                batch_size = len(repeated_gen_batch)
 
                 # Ensure batch size is divisible by world_size
                 if batch_size % world_size != 0:
@@ -923,7 +923,7 @@ class RayPPOTrainer:
                     )
 
                     # Create sub-batch using slice method
-                    sub_batch = gen_batch.slice(start_idx, end_idx)
+                    sub_batch = repeated_gen_batch.slice(start_idx, end_idx)
 
                     # Extract env_names from extra_info for this sub-batch
                     extra_info_list = sub_batch.non_tensor_batch.get("extra_info", [])
