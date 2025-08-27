@@ -821,21 +821,21 @@ class RayPPOTrainer:
         Creates one placement group per node with 128 CPUs each for subtask environments.
         """
         try:
-            num_nodes = self.config.trainer.nnodes
+            nodes = ray.nodes()
             self._placement_groups = []
             
-            for node_idx in range(num_nodes):
+            for node_idx, node in enumerate(nodes):
                 # Create a placement group with 128 CPUs for each node
                 pg = ray.util.placement_group(
-                    bundles=[{"CPU": 128}],
+                    bundles=[{"CPU": node['Resources']['CPU']}],
                     strategy="STRICT_PACK",
-                    name=f"subtask_node_{node_idx}"
+                    name=f"subtask_node_{node['NodeName']}"
                 )
                 self._placement_groups.append(pg)
             
             # Wait for all placement groups to be ready
             ray.get([pg.ready() for pg in self._placement_groups])
-            print(f"Created {num_nodes} placement groups with 128 CPUs each for environment workers")
+            print(f"Created {len(nodes)} placement groups with 128 CPUs each for environment workers")
             
         except Exception as e:
             print(f"Failed to create placement groups: {e}")
