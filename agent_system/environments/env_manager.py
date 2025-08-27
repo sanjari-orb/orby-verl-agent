@@ -666,9 +666,17 @@ def make_envs(config):
 def make_training_envs(config, env_names, placement_groups):
     """
     Create only training environments for subtask environment
+    
+    Args:
+        config: Configuration object
+        env_names: List of environment names
+        placement_groups: List of Ray placement groups (required)
     """
     if "subtask" not in config.env.env_name.lower():
         raise ValueError("make_training_envs currently only supports subtask environments")
+    
+    if placement_groups is None:
+        raise ValueError("placement_groups is required for subtask environments")
     
     from agent_system.environments.env_package.subtask import build_subtask_envs
     
@@ -697,9 +705,17 @@ def make_training_envs(config, env_names, placement_groups):
 def make_val_envs(config, env_names, placement_groups):
     """
     Create only validation environments for subtask environment
+    
+    Args:
+        config: Configuration object
+        env_names: List of environment names
+        placement_groups: List of Ray placement groups (required)
     """
     if "subtask" not in config.env.env_name.lower():
         raise ValueError("make_val_envs currently only supports subtask environments")
+    
+    if placement_groups is None:
+        raise ValueError("placement_groups is required for subtask environments")
     
     from agent_system.environments.env_package.subtask import build_subtask_envs
     

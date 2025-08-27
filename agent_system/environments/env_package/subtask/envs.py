@@ -828,8 +828,10 @@ class SubtaskMultiProcessEnv(gym.Env):
         self.agent_version = agent_version
         self.plot_coordinates = plot_coordinates
         self.env_num = len(env_names)
-        self.num_processes = self.env_num
-        self.placement_groups = placement_groups
+        self._placement_groups = placement_groups
+
+        assert len(self._placement_groups) == self.env_num, f"Expected {self.env_num} placement groups, got {len(self._placement_groups)}"
+
         self.is_train = is_train
         self._rng = np.random.RandomState(seed)
 
@@ -845,21 +847,18 @@ class SubtaskMultiProcessEnv(gym.Env):
                 "allow_multiple_actions": False,
             }
         )
-
-        # Use provided placement groups
-        self._placement_groups = self.placement_groups
-        logger.info(f"Using {len(self._placement_groups)} provided placement groups")
         
-        num_nodes = len(self._placement_groups)
-        logger.info(f"Total workers: {self.num_processes}, workers per node: {self.num_processes // num_nodes + (1 if self.num_processes % num_nodes else 0)}")
+        nodes = ray.nodes()
+        print("Before creating workers: Node Status:")
+        for node in nodes:
+            print(f"  Node ID: {node['NodeID']}, State: {node['State']}, Resources: {node['Resources']}")
 
         # Initialize workers with round-robin placement group assignment
         self._workers = []
         try:
-            for i in range(self.num_processes):
+            for i in range(self.env_num):
                 # Assign workers to placement groups in round-robin fashion
-                pg_idx = i % num_nodes
-                placement_group = self._placement_groups[pg_idx]
+                placement_group = self._placement_groups[i]
                 
                 worker = SubtaskWorker.options(
                     placement_group=placement_group,
@@ -867,7 +866,7 @@ class SubtaskMultiProcessEnv(gym.Env):
                 ).remote(seed + i, self._env_kwargs)
                 self._workers.append(worker)
                 
-                logger.info(f"Created worker {i} on placement group {pg_idx}")
+                print(f"Created worker {i} on placement group {i}")
         except Exception as e:
             logger.error(f"Failed to create workers: {e}")
             # Clean up any created workers
@@ -876,15 +875,16 @@ class SubtaskMultiProcessEnv(gym.Env):
                     ray.kill(worker)
                 except:
                     pass
+            # Note: Placement groups are managed by the trainer, not cleaned up here
             raise
 
-        from ray.util.state import list_workers
-
-        # List all workers
-        workers = list_workers()
+        nodes = ray.nodes()
+        print("After creating workers: Node Status:")
+        for node in nodes:
+            print(f"  Node ID: {node['NodeID']}, State: {node['State']}, Resources: {node['Resources']}")
 
         # Print information about each worker
-        for worker in workers:
+        for worker in self._workers:
             print(f"Worker ID: {worker.worker_id}")
             print(f"Node ID: {worker.node_id}")
             print(f"Worker Type: {worker.worker_type}")
@@ -894,7 +894,7 @@ class SubtaskMultiProcessEnv(gym.Env):
 
         # Initialize prompt builders - one per environment
         self.prompt_builders = []
-        for i in range(self.num_processes):
+        for i in range(self.env_num):
             prompt_builder = SubtaskPromptBuilder(
                 agent_version=self.agent_version, 
                 plot_coordinates=self.plot_coordinates
@@ -969,9 +969,9 @@ class SubtaskMultiProcessEnv(gym.Env):
         - 'executor': {'prompt': str, 'images': dict, 'messages': list}
         - 'reward_model': {'prompt': str, 'images': dict, 'messages': list}
         """
-        if len(actions) != self.num_processes:
+        if len(actions) != self.env_num:
             raise ValueError(
-                f"Expected {self.num_processes} actions, got {len(actions)}"
+                f"Expected {self.env_num} actions, got {len(actions)}"
             )
 
         # Send step commands to all workers
@@ -1000,9 +1000,9 @@ class SubtaskMultiProcessEnv(gym.Env):
         Returns:
             List of prompt dictionaries, one per environment
         """
-        if len(obs_list) != self.num_processes:
+        if len(obs_list) != self.env_num:
             raise ValueError(
-                f"Expected {self.num_processes} observations, got {len(obs_list)}"
+                f"Expected {self.env_num} observations, got {len(obs_list)}"
             )
 
         prompts = []
@@ -1021,9 +1021,9 @@ class SubtaskMultiProcessEnv(gym.Env):
         Returns:
             List of prompt dictionaries, one per environment
         """
-        if len(obs_list) != self.num_processes:
+        if len(obs_list) != self.env_num:
             raise ValueError(
-                f"Expected {self.num_processes} observations, got {len(obs_list)}"
+                f"Expected {self.env_num} observations, got {len(obs_list)}"
             )
 
         prompts = []
@@ -1043,11 +1043,11 @@ class SubtaskMultiProcessEnv(gym.Env):
             action_list: List of actions taken by each environment
         """
         if (
-            len(thinking_list) != self.num_processes
-            or len(action_list) != self.num_processes
+            len(thinking_list) != self.env_num
+            or len(action_list) != self.env_num
         ):
             raise ValueError(
-                f"Expected {self.num_processes} thinking and action entries"
+                f"Expected {self.env_num} thinking and action entries"
             )
 
         for i, (thinking, action) in enumerate(zip(thinking_list, action_list)):
@@ -1059,8 +1059,8 @@ class SubtaskMultiProcessEnv(gym.Env):
         Args:
             goals: Optional list of goals for each environment
         """
-        if goals is not None and len(goals) != self.num_processes:
-            raise ValueError(f"Expected {self.num_processes} goals, got {len(goals)}")
+        if goals is not None and len(goals) != self.env_num:
+            raise ValueError(f"Expected {self.env_num} goals, got {len(goals)}")
 
         for i, prompt_builder in enumerate(self.prompt_builders):
             goal = goals[i] if goals is not None else None
