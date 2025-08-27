@@ -825,9 +825,9 @@ class RayPPOTrainer:
             self._placement_groups = []
             
             for node_idx, node in enumerate(nodes):
-                # Create a placement group with 128 CPUs for each node
+                # Create a placement group with 60% of the node's CPUs for each node
                 pg = ray.util.placement_group(
-                    bundles=[{"CPU": node['Resources']['CPU']}],
+                    bundles=[{"CPU": int(node['Resources']['CPU'] * 0.6)}],
                     strategy="STRICT_PACK",
                     name=f"subtask_node_{node['NodeName']}"
                 )
