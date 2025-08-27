@@ -850,6 +850,20 @@ class SubtaskMultiProcessEnv(gym.Env):
             worker = SubtaskWorker.remote(seed + i, self._env_kwargs)
             self._workers.append(worker)
 
+        from ray.util.state import list_workers
+
+        # List all workers
+        workers = list_workers()
+
+        # Print information about each worker
+        for worker in workers:
+            print(f"Worker ID: {worker.worker_id}")
+            print(f"Node ID: {worker.node_id}")
+            print(f"Worker Type: {worker.worker_type}")
+            print(f"PID: {worker.pid}")
+            print(f"Is Alive: {worker.is_alive}")
+            print("-" * 20)
+
         # Initialize prompt builders - one per environment
         self.prompt_builders = []
         for i in range(self.num_processes):
