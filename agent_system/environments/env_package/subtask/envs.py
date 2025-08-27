@@ -812,6 +812,7 @@ class SubtaskMultiProcessEnv(gym.Env):
         env_names: List[str] = None,
         agent_version: str = "sva_v3",
         plot_coordinates: bool = False,
+        placement_groups: List = None,
     ):
         super().__init__()
 
@@ -828,6 +829,7 @@ class SubtaskMultiProcessEnv(gym.Env):
         self.plot_coordinates = plot_coordinates
         self.env_num = len(env_names)
         self.num_processes = self.env_num
+        self.placement_groups = placement_groups
         self.is_train = is_train
         self._rng = np.random.RandomState(seed)
 
@@ -844,11 +846,37 @@ class SubtaskMultiProcessEnv(gym.Env):
             }
         )
 
-        # Initialize workers
+        # Use provided placement groups
+        self._placement_groups = self.placement_groups
+        logger.info(f"Using {len(self._placement_groups)} provided placement groups")
+        
+        num_nodes = len(self._placement_groups)
+        logger.info(f"Total workers: {self.num_processes}, workers per node: {self.num_processes // num_nodes + (1 if self.num_processes % num_nodes else 0)}")
+
+        # Initialize workers with round-robin placement group assignment
         self._workers = []
-        for i in range(self.num_processes):
-            worker = SubtaskWorker.remote(seed + i, self._env_kwargs)
-            self._workers.append(worker)
+        try:
+            for i in range(self.num_processes):
+                # Assign workers to placement groups in round-robin fashion
+                pg_idx = i % num_nodes
+                placement_group = self._placement_groups[pg_idx]
+                
+                worker = SubtaskWorker.options(
+                    placement_group=placement_group,
+                    placement_group_bundle_index=0
+                ).remote(seed + i, self._env_kwargs)
+                self._workers.append(worker)
+                
+                logger.info(f"Created worker {i} on placement group {pg_idx}")
+        except Exception as e:
+            logger.error(f"Failed to create workers: {e}")
+            # Clean up any created workers
+            for worker in self._workers:
+                try:
+                    ray.kill(worker)
+                except:
+                    pass
+            raise
 
         from ray.util.state import list_workers
 
@@ -1086,6 +1114,7 @@ def build_subtask_envs(
     env_names: List[str] = None,
     agent_version: str = "sva_v3",
     plot_coordinates: bool = False,
+    placement_groups: List = None,
 ) -> SubtaskMultiProcessEnv:
     """Build subtask environments compatible with verl-agent training."""
     return SubtaskMultiProcessEnv(
@@ -1094,5 +1123,6 @@ def build_subtask_envs(
         env_kwargs=env_kwargs,
         env_names=env_names,
         agent_version=agent_version,
-        plot_coordinates=plot_coordinates
+        plot_coordinates=plot_coordinates,
+        placement_groups=placement_groups
     )

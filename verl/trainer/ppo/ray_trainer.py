@@ -555,6 +555,18 @@ class RayPPOTrainer:
 
         self._validate_config()
         self._create_dataloader(train_dataset, val_dataset, collate_fn, train_sampler)
+        
+        # Create placement groups for environment workers if using subtask environments
+        self._placement_groups = None
+        if "subtask" in self.config.env.env_name.lower():
+            self._create_placement_groups()
+
+    def __del__(self):
+        """Cleanup placement groups when trainer is destroyed."""
+        try:
+            self._cleanup_placement_groups()
+        except:
+            pass  # Ignore errors during cleanup
 
     def _validate_config(self):
         config = self.config
@@ -803,6 +815,49 @@ class RayPPOTrainer:
                 f"Warning: Could not set total_training_steps in config. Structure missing? Error: {e}"
             )
 
+    def _create_placement_groups(self):
+        """Create placement groups for environment workers.
+        
+        Creates one placement group per node with 128 CPUs each for subtask environments.
+        """
+        try:
+            num_nodes = self.config.trainer.nnodes
+            self._placement_groups = []
+            
+            for node_idx in range(num_nodes):
+                # Create a placement group with 128 CPUs for each node
+                pg = ray.util.placement_group(
+                    bundles=[{"CPU": 128}],
+                    strategy="STRICT_PACK",
+                    name=f"subtask_node_{node_idx}"
+                )
+                self._placement_groups.append(pg)
+            
+            # Wait for all placement groups to be ready
+            ray.get([pg.ready() for pg in self._placement_groups])
+            print(f"Created {num_nodes} placement groups with 128 CPUs each for environment workers")
+            
+        except Exception as e:
+            print(f"Failed to create placement groups: {e}")
+            # Clean up any partially created placement groups
+            for pg in self._placement_groups:
+                try:
+                    ray.util.remove_placement_group(pg)
+                except:
+                    pass
+            raise
+
+    def _cleanup_placement_groups(self):
+        """Clean up placement groups created for environment workers."""
+        if self._placement_groups is not None:
+            for pg in self._placement_groups:
+                try:
+                    ray.util.remove_placement_group(pg)
+                    print(f"Removed placement group: {pg}")
+                except Exception as e:
+                    print(f"Warning: Error removing placement group {pg}: {e}")
+            self._placement_groups = None
+
     def _close_and_recreate_training_environments(self, forced=False, env_names=None):
         """Close current training environments and create new ones.
 
@@ -828,7 +883,7 @@ class RayPPOTrainer:
                 print(
                     "[training] Multi-turn loop rollout n:", self.config.env.rollout.n
                 )
-                self.envs = make_training_envs(self.config, env_names=env_names)
+                self.envs = make_training_envs(self.config, env_names=env_names, placement_groups=self._placement_groups)
             else:
                 from agent_system.environments import make_envs
 
@@ -864,7 +919,7 @@ class RayPPOTrainer:
 
                 self.config.env.seed = int(self._rng.integers(1000))
                 print("[validation] Multi-turn loop envs:", env_names)
-                self.val_envs = make_val_envs(self.config, env_names=env_names)
+                self.val_envs = make_val_envs(self.config, env_names=env_names, placement_groups=self._placement_groups)
             else:
                 from agent_system.environments import make_envs
 
