@@ -8,3 +8,4 @@ env_vars:
   PYTHONNOUSERSITE: "0"
   # If you are using vllm<=0.6.3, you might need to set the following environment variable to avoid bugs:
   # VLLM_ATTENTION_BACKEND: "XFORMERS"
+  NLTK_DATA: "/usr/local/share/nltk_data"
