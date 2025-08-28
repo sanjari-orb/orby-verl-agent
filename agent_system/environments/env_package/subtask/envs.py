@@ -42,7 +42,6 @@ try:
     from orby.digitalagent.utils import action_parsing_utils
     from orby.digitalagent.actions.browsergym_actions import BrowserGymActions
     from browsergym.core.action.highlevel import HighLevelActionSet
-    import browsergym.visualwebarena
     from orby.digitalagent.prompts.default import sva_v3 as prompts_v3
     from orby.digitalagent.prompts.default import sva_v4 as prompts_v4
     from orby.digitalagent.agent.utils import prompt_to_messages
@@ -847,17 +846,12 @@ class SubtaskMultiProcessEnv(gym.Env):
                 "allow_multiple_actions": False,
             }
         )
-        
-        # nodes = ray.nodes()
-        # print("Before creating workers: Node Status:")
-        # for node in nodes:
-        #     print(f"  Node ID: {node['NodeID']}, State: {node['State']}, Resources: {node['Resources']}")
 
         # Initialize workers with round-robin placement group assignment
         self._workers = []
         try:
             for i in range(self.env_num):
-                # Assign workers to placement groups in round-robin fashion
+                # Assign workers to placement groups with 1-to-1 mapping
                 placement_group = self._placement_groups[i]
                 
                 worker = SubtaskWorker.options(
@@ -877,20 +871,6 @@ class SubtaskMultiProcessEnv(gym.Env):
                     pass
             # Note: Placement groups are managed by the trainer, not cleaned up here
             raise
-
-        # nodes = ray.nodes()
-        # print("After creating workers: Node Status:")
-        # for node in nodes:
-        #     print(f"  Node ID: {node['NodeID']}, State: {node['State']}, Resources: {node['Resources']}")
-
-        # Print information about each worker
-        # for worker in self._workers:
-        #     print(f"Worker ID: {worker.worker_id}")
-        #     print(f"Node ID: {worker.node_id}")
-        #     print(f"Worker Type: {worker.worker_type}")
-        #     print(f"PID: {worker.pid}")
-        #     print(f"Is Alive: {worker.is_alive}")
-        #     print("-" * 20)
 
         # Initialize prompt builders - one per environment
         self.prompt_builders = []
