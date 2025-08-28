@@ -520,6 +520,7 @@ class _SubtaskWorkerImpl:
             "evaluate_reward_on_terminal_msgs": True,
             "headless": self.env_kwargs.get("headless", True),
             "viewport": self.viewport_config,
+            "ignore_html_observations": True,
         }
 
         try:
