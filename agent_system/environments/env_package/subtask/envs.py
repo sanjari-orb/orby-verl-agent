@@ -848,10 +848,10 @@ class SubtaskMultiProcessEnv(gym.Env):
             }
         )
         
-        nodes = ray.nodes()
-        print("Before creating workers: Node Status:")
-        for node in nodes:
-            print(f"  Node ID: {node['NodeID']}, State: {node['State']}, Resources: {node['Resources']}")
+        # nodes = ray.nodes()
+        # print("Before creating workers: Node Status:")
+        # for node in nodes:
+        #     print(f"  Node ID: {node['NodeID']}, State: {node['State']}, Resources: {node['Resources']}")
 
         # Initialize workers with round-robin placement group assignment
         self._workers = []
@@ -878,10 +878,10 @@ class SubtaskMultiProcessEnv(gym.Env):
             # Note: Placement groups are managed by the trainer, not cleaned up here
             raise
 
-        nodes = ray.nodes()
-        print("After creating workers: Node Status:")
-        for node in nodes:
-            print(f"  Node ID: {node['NodeID']}, State: {node['State']}, Resources: {node['Resources']}")
+        # nodes = ray.nodes()
+        # print("After creating workers: Node Status:")
+        # for node in nodes:
+        #     print(f"  Node ID: {node['NodeID']}, State: {node['State']}, Resources: {node['Resources']}")
 
         # Print information about each worker
         for worker in self._workers:
