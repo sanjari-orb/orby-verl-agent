@@ -884,13 +884,13 @@ class SubtaskMultiProcessEnv(gym.Env):
         #     print(f"  Node ID: {node['NodeID']}, State: {node['State']}, Resources: {node['Resources']}")
 
         # Print information about each worker
-        for worker in self._workers:
-            print(f"Worker ID: {worker.worker_id}")
-            print(f"Node ID: {worker.node_id}")
-            print(f"Worker Type: {worker.worker_type}")
-            print(f"PID: {worker.pid}")
-            print(f"Is Alive: {worker.is_alive}")
-            print("-" * 20)
+        # for worker in self._workers:
+        #     print(f"Worker ID: {worker.worker_id}")
+        #     print(f"Node ID: {worker.node_id}")
+        #     print(f"Worker Type: {worker.worker_type}")
+        #     print(f"PID: {worker.pid}")
+        #     print(f"Is Alive: {worker.is_alive}")
+        #     print("-" * 20)
 
         # Initialize prompt builders - one per environment
         self.prompt_builders = []
