@@ -4,37 +4,71 @@ image: mosaicml/pytorch # default image
 
 compute:
   gpus: 32
-  cluster: r18z1p1
+  cluster: r8z13p1
   gpu_type: h100_80gb
 
 command: |
   set -x # print all commands
   quietly() { { "$@"; } > /dev/null; } # function to suppress output
 
+  export NLTK_DATA=/usr/share/nltk_data
+
   # Set these variables before running
-  EXPERIMENT_NAME=
-  BASE_MODEL=
+  EXPERIMENT_NAME=full_eval_set_overfit_run1
+  # BASE_MODEL=s3://orby-osu-va/verl-checkpoints/subtask_sft/sft_experiment_10_Qwen-2.5-VL-7B_e_rm_combined_sft_half_34k_data_epoch_1_batch_size_128_lr_1e-5/global_step_264/
+  # sva v4 checkpoint
+  BASE_MODEL=s3://orby-osu-va/verl-checkpoints/subtask_sft/sft_sva_v4_exp_1_Qwen2.5-VL-7B_38k_subtask_executor_unified_data_bs_128_lr_1e-5/global_step_297/
 
   # Training parameters
   NUM_NODES=4
-  NUM_EPOCHS=10
-  TOTAL_TRAIN_DATA_SIZE=32
-  TOTAL_VAL_DATA_SIZE=32
-  TRAIN_BATCH_SIZE=32
-  VAL_BATCH_SIZE=32
-  ROLLOUT_N=1
-  MAX_STEPS=5
-  TASK_SET=chengs_128_set
-  TENSOR_MODEL_PARALLEL_SIZE=4 # 1 for 7B, 4 for 72B
+  TOTAL_TRAIN_DATA_SIZE=64
+  TOTAL_VAL_DATA_SIZE=64
+  TRAIN_BATCH_SIZE=8
+  VAL_BATCH_SIZE=8
+  ROLLOUT_N=4
+  PPO_BATCH_SIZE=32
+  TASK_SET=full_eval_set
+  TENSOR_MODEL_PARALLEL_SIZE=1 # 1 for 7B, 4 for 72B
 
   # Other variables
-  GIT_BRANCH=cheng/multiturn_ppo
+  VERL_AGENT_BRANCH=subtask
+  DIGITAL_AGENT_BRANCH=main
   DEBUG_DIR=s3://orby-llm/debug_output/multiturn_ppo_subtask/$EXPERIMENT_NAME
+  S3_CHECKPOINT_DIR=$DEBUG_DIR/checkpoints
   ENGINE=vllm
   WANDB_PROJECT_NAME=verl_agent_subtask
   RANDOM_SEED=2025
+  
+  # auto or the path to the checkpoint to resume from
+  RESUME_MODE=$S3_CHECKPOINT_DIR
+
+  # Environment variables from run_subtask_ppo.yaml
   export HYDRA_FULL_ERROR=1
   export HF_HUB_ENABLE_HF_TRANSFER=1
+  export AGENT_VERSION=sva_v4
+  export PLOT_COORDINATES=False
+  export DATA_SEED=1
+  export PPO_GAMMA=1.0
+  export PPO_LAMBDA=0.95
+  export ACTOR_LEARNING_RATE=1e-7
+  export CRITIC_LEARNING_RATE=1e-5
+  export CRITIC_WARMUP_STEPS=5
+  export ENV_MAX_STEPS=10
+  export TRAINER_TEST_FREQ=-1
+  export TRAINER_SAVE_FREQ=100
+  export ROLLOUT_TEMPERATURE=0.6
+  export INVALID_ACTION_PENALTY_COEF=5
+  export SET_INVALID_ACTION_VALUE_TO_ZERO=False
+  export APPLY_INVALID_ACTION_PENALTY=True
+  export TRAINER_TOTAL_EPOCHS=20
+  export ACTOR_LR_WARMUP_STEPS_RATIO=0.0
+  export ACTOR_WARMUP_STYLE='cosine'
+  export CRITIC_LR_WARMUP_STEPS_RATIO=0.0
+  export CRITIC_WARMUP_STYLE='cosine'
+  export KL_LOSS_COEF=0.05
+  export CLIP_RATIO=0.1
+  export CLIP_RATIO_LOW=0.1
+  export CLIP_RATIO_HIGH=0.1
 
   # SANITY CHECKS
   if [ -z "$EXPERIMENT_NAME" ] || [ -z "$BASE_MODEL" ]; then
@@ -48,6 +82,7 @@ command: |
   quietly apt update
   quietly apt install -y dnsutils
   quietly apt install -y iproute2
+  quietly apt install -y unzip
 
   # Remove the problematic system flash_attn package
   quietly rm -rf /usr/lib/python3/dist-packages/flash_attn* || true
@@ -56,14 +91,21 @@ command: |
   # Install digital-agent
   quietly apt install -y protobuf-compiler
   cd digital-agent/
+  git switch $DIGITAL_AGENT_BRANCH
   quietly pip install -r requirements.txt
   quietly . scripts/setup_browsergym.sh
   quietly playwright install-deps
   quietly playwright install
   cd ..
 
+  # Download nltk punkt tokenizer
+  python3 -m nltk.downloader punkt -d $NLTK_DATA
+  python3 -m nltk.downloader punkt_tab -d $NLTK_DATA
+
   # Install verl-agent
   cd verl-agent/
+  git switch $VERL_AGENT_BRANCH
+
   # Install PyTorch first to ensure compatibility
   quietly pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cu124
   
@@ -80,15 +122,9 @@ command: |
   quietly pip install hf_transfer
   quietly pip install 'qwen-vl-utils[decord]==0.0.8'  # Required for Qwen2.5-VL models
 
-  # Switch to the subtask branch
-  git switch $GIT_BRANCH
-
   # Verify flash_attn installation
   echo "Verifying flash_attn installation..."
   python3 -c "import flash_attn; print(f'flash_attn version: {flash_attn.__version__}'); print(f'flash_attn location: {flash_attn.__file__}')"
-  
-  # clean up chrome processes
-  pkill chrome
 
   # Install AWS CLI (needed for S3 operations and debug folder cleanup)
   quietly pip install awscli
@@ -137,8 +173,8 @@ command: |
       -- \
       python3 -m verl.trainer.main_ppo \
         algorithm.adv_estimator=gae \
-        algorithm.lam=0.95 \
-        algorithm.gamma=1.0 \
+        algorithm.lam=$PPO_LAMBDA \
+        algorithm.gamma=$PPO_GAMMA \
         data.train_files=$HOME/data/verl-agent/subtask/train.parquet \
         data.val_files=$HOME/data/verl-agent/subtask/test.parquet \
         data.train_batch_size=$TRAIN_BATCH_SIZE \
@@ -149,18 +185,29 @@ command: |
         data.truncation='error' \
         data.return_raw_chat=True \
         data.shuffle=True \
+        +data.seed=$DATA_SEED \
         +data.debug_dir=$DEBUG_DIR \
         actor_rollout_ref.model.path=/checkpoint \
-        actor_rollout_ref.actor.optim.lr=5e-7 \
+        actor_rollout_ref.actor.optim.lr=$ACTOR_LEARNING_RATE \
+        actor_rollout_ref.actor.optim.lr_warmup_steps_ratio=$ACTOR_LR_WARMUP_STEPS_RATIO \
+        actor_rollout_ref.actor.optim.warmup_style=$ACTOR_WARMUP_STYLE \
         actor_rollout_ref.model.use_remove_padding=True \
-        actor_rollout_ref.actor.ppo_mini_batch_size=$TRAIN_BATCH_SIZE \
+        actor_rollout_ref.actor.ppo_mini_batch_size=$PPO_BATCH_SIZE \
         actor_rollout_ref.actor.ppo_micro_batch_size_per_gpu=1 \
         actor_rollout_ref.actor.use_kl_loss=True \
-        actor_rollout_ref.actor.kl_loss_coef=0.01 \
+        actor_rollout_ref.actor.kl_loss_coef=$KL_LOSS_COEF \
         actor_rollout_ref.actor.kl_loss_type=low_var_kl \
+        actor_rollout_ref.actor.entropy_coeff=0.0 \
+        actor_rollout_ref.actor.clip_ratio=$CLIP_RATIO \
+        actor_rollout_ref.actor.clip_ratio_low=$CLIP_RATIO_LOW \
+        actor_rollout_ref.actor.clip_ratio_high=$CLIP_RATIO_HIGH \
+        +actor_rollout_ref.actor.use_clip_ratio_c=False \
         actor_rollout_ref.model.enable_gradient_checkpointing=True \
         actor_rollout_ref.actor.fsdp_config.param_offload=True \
         actor_rollout_ref.actor.fsdp_config.optimizer_offload=True \
+        actor_rollout_ref.actor.use_invalid_action_penalty=$APPLY_INVALID_ACTION_PENALTY \
+        actor_rollout_ref.actor.invalid_action_penalty_coef=$INVALID_ACTION_PENALTY_COEF \
+        +actor_rollout_ref.actor.set_invalid_action_value_to_zero=$SET_INVALID_ACTION_VALUE_TO_ZERO \
         +actor_rollout_ref.actor.fsdp_config.model_dtype=bfloat16 \
         actor_rollout_ref.rollout.log_prob_micro_batch_size_per_gpu=1 \
         actor_rollout_ref.rollout.tensor_model_parallel_size=$TENSOR_MODEL_PARALLEL_SIZE \
@@ -170,14 +217,15 @@ command: |
         actor_rollout_ref.rollout.enable_chunked_prefill=False \
         actor_rollout_ref.rollout.enforce_eager=True \
         actor_rollout_ref.rollout.free_cache_engine=True \
+        actor_rollout_ref.rollout.temperature=$ROLLOUT_TEMPERATURE \
         actor_rollout_ref.rollout.val_kwargs.temperature=0.0 \
         actor_rollout_ref.rollout.val_kwargs.do_sample=True \
         actor_rollout_ref.ref.log_prob_micro_batch_size_per_gpu=1 \
         actor_rollout_ref.ref.fsdp_config.param_offload=True \
         +actor_rollout_ref.ref.fsdp_config.model_dtype=bfloat16 \
-        actor_rollout_ref.actor.use_invalid_action_penalty=True \
-        actor_rollout_ref.actor.invalid_action_penalty_coef=0.15 \
-        critic.optim.lr=1e-5 \
+        critic.optim.lr=$CRITIC_LEARNING_RATE \
+        critic.optim.lr_warmup_steps_ratio=$CRITIC_LR_WARMUP_STEPS_RATIO \
+        critic.optim.warmup_style=$CRITIC_WARMUP_STYLE \
         critic.model.use_remove_padding=True \
         critic.model.path=/checkpoint \
         critic.model.enable_gradient_checkpointing=True \
@@ -188,22 +236,25 @@ command: |
         algorithm.use_kl_in_reward=False \
         env.env_name=Subtask \
         env.seed=$RANDOM_SEED \
-        env.max_steps=$MAX_STEPS \
+        env.max_steps=$ENV_MAX_STEPS \
         +env.env_kwargs.headless=true \
         +env.env_kwargs.viewport_width=1280 \
         +env.env_kwargs.viewport_height=859 \
         +env.env_kwargs.allow_multiple_actions=true \
         +env.env_kwargs.static_port=3000 \
+        +env.agent_version=$AGENT_VERSION \
+        +env.plot_coordinates=$PLOT_COORDINATES \
         env.rollout.n=$ROLLOUT_N \
-        trainer.critic_warmup=5 \
+        trainer.critic_warmup=$CRITIC_WARMUP_STEPS \
         trainer.logger='["console","wandb"]' \
         trainer.project_name=$WANDB_PROJECT_NAME \
         trainer.experiment_name=$EXPERIMENT_NAME \
         trainer.n_gpus_per_node=8 \
         trainer.nnodes=$NUM_NODES \
-        trainer.save_freq=-1 \
-        trainer.test_freq=5 \
-        trainer.total_epochs=$NUM_EPOCHS \
-        trainer.val_before_train=True $@ | grep -o "raysubmit_[a-zA-Z0-9]*" | xargs -I{} ray job logs --follow {}
+        trainer.save_freq=$TRAINER_SAVE_FREQ \
+        trainer.test_freq=$TRAINER_TEST_FREQ \
+        trainer.total_epochs=$TRAINER_TOTAL_EPOCHS \
+        +trainer.s3_checkpoint_dir=$S3_CHECKPOINT_DIR \
+        trainer.val_before_train=False $@ | grep -o "raysubmit_[a-zA-Z0-9]*" | xargs -I{} ray job logs --follow {}
     ray stop
   fi
