@@ -1514,41 +1514,104 @@ class RayPPOTrainer:
     #     with open(local_latest_checkpointed_iteration, "w") as f:
     #         f.write(str(self.global_steps))
 
+    # def _load_checkpoint(self):
+    #     if self.config.trainer.resume_mode == "disable":
+    #         return 0
+
+    #     # load from hdfs
+    #     if self.config.trainer.default_hdfs_dir is not None:
+    #         raise NotImplementedError("load from hdfs is not implemented yet")
+    #     else:
+    #         checkpoint_folder = (
+    #             self.config.trainer.default_local_dir
+    #         )  # TODO: check path
+    #         if not os.path.isabs(checkpoint_folder):
+    #             working_dir = os.getcwd()
+    #             checkpoint_folder = os.path.join(working_dir, checkpoint_folder)
+    #         global_step_folder = find_latest_ckpt_path(
+    #             checkpoint_folder
+    #         )  # None if no latest
+
+    #     # find global_step_folder
+    #     if self.config.trainer.resume_mode == "auto":
+    #         if global_step_folder is None:
+    #             print("Training from scratch")
+    #             return 0
+    #     else:
+    #         if self.config.trainer.resume_mode == "resume_path":
+    #             assert isinstance(
+    #                 self.config.trainer.resume_from_path, str
+    #             ), "resume ckpt must be str type"
+    #             assert (
+    #                 "global_step_" in self.config.trainer.resume_from_path
+    #             ), "resume ckpt must specify the global_steps"
+    #             global_step_folder = self.config.trainer.resume_from_path
+    #             if not os.path.isabs(global_step_folder):
+    #                 working_dir = os.getcwd()
+    #                 global_step_folder = os.path.join(working_dir, global_step_folder)
+    #     print(f"Load from checkpoint folder: {global_step_folder}")
+    #     # set global step
+    #     self.global_steps = int(global_step_folder.split("global_step_")[-1])
+
+    #     print(f"Setting global step to {self.global_steps}")
+    #     print(f"Resuming from {global_step_folder}")
+
+    #     actor_path = os.path.join(global_step_folder, "actor")
+    #     critic_path = os.path.join(global_step_folder, "critic")
+    #     # load actor
+    #     self.actor_rollout_wg.load_checkpoint(
+    #         actor_path,
+    #         del_local_after_load=self.config.trainer.del_local_ckpt_after_load,
+    #     )
+    #     # load critic
+    #     if self.use_critic:
+    #         self.critic_wg.load_checkpoint(
+    #             critic_path,
+    #             del_local_after_load=self.config.trainer.del_local_ckpt_after_load,
+    #         )
+
+    #     # load dataloader,
+    #     # TODO: from remote not implemented yet
+    #     dataloader_local_path = os.path.join(global_step_folder, "data.pt")
+    #     if os.path.exists(dataloader_local_path):
+    #         dataloader_state_dict = torch.load(
+    #             dataloader_local_path, weights_only=False
+    #         )
+    #         self.train_dataloader.load_state_dict(dataloader_state_dict)
+    #     else:
+    #         print(
+    #             f"Warning: No dataloader state found at {dataloader_local_path}, will start from scratch"
+    #         )
+
     def _load_checkpoint(self):
         if self.config.trainer.resume_mode == "disable":
             return 0
-
+        is_s3 = self.config.trainer.resume_mode.startswith("s3://")
         # load from hdfs
         if self.config.trainer.default_hdfs_dir is not None:
             raise NotImplementedError("load from hdfs is not implemented yet")
-        else:
-            checkpoint_folder = (
-                self.config.trainer.default_local_dir
-            )  # TODO: check path
+        if not is_s3:
+            checkpoint_folder = self.config.trainer.default_local_dir  # TODO: check path
             if not os.path.isabs(checkpoint_folder):
                 working_dir = os.getcwd()
                 checkpoint_folder = os.path.join(working_dir, checkpoint_folder)
-            global_step_folder = find_latest_ckpt_path(
-                checkpoint_folder
-            )  # None if no latest
+            global_step_folder = find_latest_ckpt_path(checkpoint_folder)  # None if no latest
 
         # find global_step_folder
         if self.config.trainer.resume_mode == "auto":
             if global_step_folder is None:
                 print("Training from scratch")
                 return 0
+        elif is_s3:
+            global_step_folder = self.config.trainer.resume_mode
+            assert "global_step_" in global_step_folder, f"S3 path does not contain global_step_ folder {global_step_folder}"
         else:
             if self.config.trainer.resume_mode == "resume_path":
-                assert isinstance(
-                    self.config.trainer.resume_from_path, str
-                ), "resume ckpt must be str type"
-                assert (
-                    "global_step_" in self.config.trainer.resume_from_path
-                ), "resume ckpt must specify the global_steps"
+                assert isinstance(self.config.trainer.resume_from_path, str), "resume ckpt must be str type"
+                assert "global_step_" in self.config.trainer.resume_from_path, "resume ckpt must specify the global_steps"
                 global_step_folder = self.config.trainer.resume_from_path
                 if not os.path.isabs(global_step_folder):
-                    working_dir = os.getcwd()
-                    global_step_folder = os.path.join(working_dir, global_step_folder)
+                    global_step_folder = os.path.join(checkpoint_folder, global_step_folder)
         print(f"Load from checkpoint folder: {global_step_folder}")
         # set global step
         self.global_steps = int(global_step_folder.split("global_step_")[-1])
@@ -1559,29 +1622,21 @@ class RayPPOTrainer:
         actor_path = os.path.join(global_step_folder, "actor")
         critic_path = os.path.join(global_step_folder, "critic")
         # load actor
-        self.actor_rollout_wg.load_checkpoint(
-            actor_path,
-            del_local_after_load=self.config.trainer.del_local_ckpt_after_load,
-        )
+        self.actor_rollout_wg.load_checkpoint(actor_path, del_local_after_load=self.config.trainer.del_local_ckpt_after_load)
         # load critic
         if self.use_critic:
-            self.critic_wg.load_checkpoint(
-                critic_path,
-                del_local_after_load=self.config.trainer.del_local_ckpt_after_load,
-            )
+            self.critic_wg.load_checkpoint(critic_path, del_local_after_load=self.config.trainer.del_local_ckpt_after_load)
 
         # load dataloader,
         # TODO: from remote not implemented yet
         dataloader_local_path = os.path.join(global_step_folder, "data.pt")
+        if is_s3:
+            dataloader_local_path = copy_to_local(dataloader_local_path, recursive=False)
         if os.path.exists(dataloader_local_path):
-            dataloader_state_dict = torch.load(
-                dataloader_local_path, weights_only=False
-            )
+            dataloader_state_dict = torch.load(dataloader_local_path, weights_only=False)
             self.train_dataloader.load_state_dict(dataloader_state_dict)
         else:
-            print(
-                f"Warning: No dataloader state found at {dataloader_local_path}, will start from scratch"
-            )
+            print(f"Warning: No dataloader state found at {dataloader_local_path}, will start from scratch")
 
     def _balance_batch(self, batch: DataProto, metrics, logging_prefix="global_seqlen"):
         """Reorder the data on single controller such that each dp rank gets similar total tokens"""
