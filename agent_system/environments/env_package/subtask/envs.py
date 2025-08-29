@@ -25,7 +25,9 @@ import logging
 import multiprocessing
 import queue
 import psutil
+import re
 from typing import List, Dict, Any, Optional, Tuple
+from PIL import Image, ImageDraw
 
 logger = logging.getLogger(__name__)
 
@@ -40,7 +42,6 @@ try:
     from orby.digitalagent.utils import action_parsing_utils
     from orby.digitalagent.actions.browsergym_actions import BrowserGymActions
     from browsergym.core.action.highlevel import HighLevelActionSet
-    import browsergym.visualwebarena
     from orby.digitalagent.prompts.default import sva_v3 as prompts_v3
     from orby.digitalagent.prompts.default import sva_v4 as prompts_v4
     from orby.digitalagent.agent.utils import prompt_to_messages
@@ -60,10 +61,108 @@ def find_unused_port():
     return port
 
 
+def parse_action_coordinates(action_str: str) -> List[Tuple[float, float]]:
+    """Parse coordinates from action strings.
+    
+    Args:
+        action_str: Action string like "click(324.5, 12)" or "drag_and_release(100, 200, 300, 400)"
+        
+    Returns:
+        List of (x, y) coordinate tuples. Empty list if no coordinates found.
+    """
+    if not action_str:
+        return []
+    
+    # Define patterns for actions with coordinates
+    coordinate_actions = {
+        'click': r'click\s*\(\s*([0-9.]+)\s*,\s*([0-9.]+)',
+        'hover': r'hover\s*\(\s*([0-9.]+)\s*,\s*([0-9.]+)',
+        'scroll': r'scroll\s*\(\s*([0-9.]+)\s*,\s*([0-9.]+)',
+        'type': r'type\s*\(\s*([0-9.]+)\s*,\s*([0-9.]+)',
+        'drag_and_release': r'drag_and_release\s*\(\s*([0-9.]+)\s*,\s*([0-9.]+)\s*,\s*([0-9.]+)\s*,\s*([0-9.]+)'
+    }
+    
+    coordinates = []
+    
+    for action_name, pattern in coordinate_actions.items():
+        matches = re.findall(pattern, action_str, re.IGNORECASE)
+        for match in matches:
+            if action_name == 'drag_and_release' and len(match) == 4:
+                # drag_and_release has two coordinate pairs: start (x1, y1) and end (x2, y2)
+                x1, y1, x2, y2 = map(float, match)
+                coordinates.append((x1, y1))
+                coordinates.append((x2, y2))
+            elif len(match) == 2:
+                # Other actions have single coordinate pair
+                x, y = map(float, match)
+                coordinates.append((x, y))
+    
+    return coordinates
+
+
+def plot_coordinates_on_screenshot(screenshot, coordinates: List[Tuple[float, float]]) -> Any:
+    """Plot coordinates as colored dots on a screenshot.
+    
+    Args:
+        screenshot: Screenshot numpy array
+        coordinates: List of (x, y) coordinate tuples
+        
+    Returns:
+        Modified screenshot numpy array with plotted coordinates
+    """
+    if not coordinates:
+        return screenshot
+    
+    try:
+        # Convert numpy array to PIL Image
+        if isinstance(screenshot, np.ndarray):
+            # Handle different numpy array formats
+            image = Image.fromarray(screenshot)
+        else:
+            # If already PIL Image, use it directly
+            image = screenshot
+        
+        # Convert to RGBA for transparency support
+        if image.mode != 'RGBA':
+            image = image.convert('RGBA')
+        
+        # Create drawing context
+        draw = ImageDraw.Draw(image)
+        
+        # Plot coordinates as colored dots
+        dot_radius = 5
+        for i, (x, y) in enumerate(coordinates):
+            # First coordinate: lighter red, second coordinate: lighter blue
+            color = (220, 50, 50, 128) if i == 0 else (50, 50, 220, 128)  # Semi-transparent lighter red/blue
+            
+            # Draw triangle pointing down
+            triangle_points = [
+                (x, y - dot_radius),  # top point
+                (x - dot_radius, y + dot_radius),  # bottom left
+                (x + dot_radius, y + dot_radius)   # bottom right
+            ]
+            draw.polygon(triangle_points, fill=color, outline=color)
+        
+        # Convert back to RGB with proper alpha blending
+        if image.mode == 'RGBA':
+            # Create RGB background from original screenshot
+            if isinstance(screenshot, np.ndarray):
+                background = Image.fromarray(screenshot).convert('RGB')
+            else:
+                background = screenshot.convert('RGB')
+            # Composite the RGBA image onto the original RGB background
+            image = Image.alpha_composite(background.convert('RGBA'), image).convert('RGB')
+        return np.asarray(image)
+            
+    except Exception as e:
+        logger.warning(f"Failed to plot coordinates on screenshot: {e}")
+        return screenshot
+
+
 class SubtaskPromptBuilder:
     """A prompt builder that creates text observations for subtask environments using copied SvaV3 functionality."""
 
-    def __init__(self, action_history_length: int = 2, agent_version: str = "sva_v3"):
+    def __init__(self, action_history_length: int = 2, agent_version: str = "sva_v3", plot_coordinates: bool = False):
         if not DIGITAL_AGENT_AVAILABLE:
             raise ImportError(
                 "Digital agent components required for SubtaskPromptBuilder"
@@ -86,10 +185,13 @@ class SubtaskPromptBuilder:
         self.agent_version = agent_version
         # Track total number of steps taken for correct step ID numbering
         self.total_steps = 0
+        # Control whether to plot coordinates on screenshots
+        self.plot_coordinates = plot_coordinates
         
     def _create_history_str(self) -> tuple[dict, str]:
         """
         Create a string representation of the action history (copied from SvaV3).
+        Now includes coordinate plotting on screenshots for actions with coordinates if enabled.
 
         Returns:
             tuple[dict, str]: The image dictionary and the history string
@@ -112,6 +214,12 @@ class SubtaskPromptBuilder:
             # Calculate correct step ID for this history entry
             step_id = start_step_id + i
             
+            # Plot coordinates on screenshot if coordinate plotting is enabled
+            if self.plot_coordinates:
+                coordinates = parse_action_coordinates(action)
+                if coordinates:
+                    screenshot = plot_coordinates_on_screenshot(screenshot, coordinates)
+            
             # Add the screenshot to the image dictionary for prompt rendering
             image_name = f"screenshot_{step_id}"
             image_dict[image_name] = screenshot
@@ -125,6 +233,10 @@ class SubtaskPromptBuilder:
 
         # Remove the last newline
         history_str = history_str.rstrip()
+        
+        # Add legend for coordinate dots if we have history and coordinate plotting is enabled
+        if history_str and self.plot_coordinates:
+            history_str = "If present in screenshot, red triangle: first action coordinate, blue triangle: second action coordinate if present\n\n" + history_str
 
         return image_dict, history_str
 
@@ -139,11 +251,8 @@ class SubtaskPromptBuilder:
             screenshots: List of last action_history_length screenshots
         """
         # Extract goal and screenshot from observation
-        goal = obs.get("goal", "Complete the task")
-        screenshot = obs.get("screenshot", None)
-
-        if screenshot is None:
-            return {}, goal, []
+        goal = obs["goal"]
+        screenshot = obs["screenshot"]
 
         # Update the agent state similar to how SvaV3 does it
         self.goal = goal
@@ -179,6 +288,8 @@ class SubtaskPromptBuilder:
             action: The action from the agent response
         """
         if not thinking or not action:
+            # If the action is None, remove the last screenshot from the history
+            self.screenshot_history.pop(-1)
             return
         if self.action_history_length != 0:
             self.response_history.append([thinking, action])
@@ -409,6 +520,7 @@ class _SubtaskWorkerImpl:
             "evaluate_reward_on_terminal_msgs": True,
             "headless": self.env_kwargs.get("headless", True),
             "viewport": self.viewport_config,
+            "ignore_html_observations": True,
         }
 
         try:
@@ -699,6 +811,8 @@ class SubtaskMultiProcessEnv(gym.Env):
         env_kwargs: Dict[str, Any] = None,
         env_names: List[str] = None,
         agent_version: str = "sva_v3",
+        plot_coordinates: bool = False,
+        placement_groups: List = None,
     ):
         super().__init__()
 
@@ -712,8 +826,12 @@ class SubtaskMultiProcessEnv(gym.Env):
             ray.init()
 
         self.agent_version = agent_version
+        self.plot_coordinates = plot_coordinates
         self.env_num = len(env_names)
-        self.num_processes = self.env_num
+        self._placement_groups = placement_groups
+
+        assert len(self._placement_groups) == self.env_num, f"Expected {self.env_num} placement groups, got {len(self._placement_groups)}"
+
         self.is_train = is_train
         self._rng = np.random.RandomState(seed)
 
@@ -730,16 +848,38 @@ class SubtaskMultiProcessEnv(gym.Env):
             }
         )
 
-        # Initialize workers
+        # Initialize workers with round-robin placement group assignment
         self._workers = []
-        for i in range(self.num_processes):
-            worker = SubtaskWorker.remote(seed + i, self._env_kwargs)
-            self._workers.append(worker)
+        try:
+            for i in range(self.env_num):
+                # Assign workers to placement groups with 1-to-1 mapping
+                placement_group = self._placement_groups[i]
+                
+                worker = SubtaskWorker.options(
+                    placement_group=placement_group,
+                    placement_group_bundle_index=0
+                ).remote(seed + i, self._env_kwargs)
+                self._workers.append(worker)
+                
+                print(f"Created worker {i} on placement group {i}")
+        except Exception as e:
+            logger.error(f"Failed to create workers: {e}")
+            # Clean up any created workers
+            for worker in self._workers:
+                try:
+                    ray.kill(worker)
+                except:
+                    pass
+            # Note: Placement groups are managed by the trainer, not cleaned up here
+            raise
 
         # Initialize prompt builders - one per environment
         self.prompt_builders = []
-        for i in range(self.num_processes):
-            prompt_builder = SubtaskPromptBuilder(agent_version=self.agent_version)
+        for i in range(self.env_num):
+            prompt_builder = SubtaskPromptBuilder(
+                agent_version=self.agent_version, 
+                plot_coordinates=self.plot_coordinates
+            )
             self.prompt_builders.append(prompt_builder)
 
         # Use provided env_names or empty list
@@ -810,9 +950,9 @@ class SubtaskMultiProcessEnv(gym.Env):
         - 'executor': {'prompt': str, 'images': dict, 'messages': list}
         - 'reward_model': {'prompt': str, 'images': dict, 'messages': list}
         """
-        if len(actions) != self.num_processes:
+        if len(actions) != self.env_num:
             raise ValueError(
-                f"Expected {self.num_processes} actions, got {len(actions)}"
+                f"Expected {self.env_num} actions, got {len(actions)}"
             )
 
         # Send step commands to all workers
@@ -841,9 +981,9 @@ class SubtaskMultiProcessEnv(gym.Env):
         Returns:
             List of prompt dictionaries, one per environment
         """
-        if len(obs_list) != self.num_processes:
+        if len(obs_list) != self.env_num:
             raise ValueError(
-                f"Expected {self.num_processes} observations, got {len(obs_list)}"
+                f"Expected {self.env_num} observations, got {len(obs_list)}"
             )
 
         prompts = []
@@ -862,9 +1002,9 @@ class SubtaskMultiProcessEnv(gym.Env):
         Returns:
             List of prompt dictionaries, one per environment
         """
-        if len(obs_list) != self.num_processes:
+        if len(obs_list) != self.env_num:
             raise ValueError(
-                f"Expected {self.num_processes} observations, got {len(obs_list)}"
+                f"Expected {self.env_num} observations, got {len(obs_list)}"
             )
 
         prompts = []
@@ -884,11 +1024,11 @@ class SubtaskMultiProcessEnv(gym.Env):
             action_list: List of actions taken by each environment
         """
         if (
-            len(thinking_list) != self.num_processes
-            or len(action_list) != self.num_processes
+            len(thinking_list) != self.env_num
+            or len(action_list) != self.env_num
         ):
             raise ValueError(
-                f"Expected {self.num_processes} thinking and action entries"
+                f"Expected {self.env_num} thinking and action entries"
             )
 
         for i, (thinking, action) in enumerate(zip(thinking_list, action_list)):
@@ -900,8 +1040,8 @@ class SubtaskMultiProcessEnv(gym.Env):
         Args:
             goals: Optional list of goals for each environment
         """
-        if goals is not None and len(goals) != self.num_processes:
-            raise ValueError(f"Expected {self.num_processes} goals, got {len(goals)}")
+        if goals is not None and len(goals) != self.env_num:
+            raise ValueError(f"Expected {self.env_num} goals, got {len(goals)}")
 
         for i, prompt_builder in enumerate(self.prompt_builders):
             goal = goals[i] if goals is not None else None
@@ -954,6 +1094,8 @@ def build_subtask_envs(
     env_kwargs: Dict[str, Any] = None,
     env_names: List[str] = None,
     agent_version: str = "sva_v3",
+    plot_coordinates: bool = False,
+    placement_groups: List = None,
 ) -> SubtaskMultiProcessEnv:
     """Build subtask environments compatible with verl-agent training."""
     return SubtaskMultiProcessEnv(
@@ -961,5 +1103,7 @@ def build_subtask_envs(
         is_train=is_train,
         env_kwargs=env_kwargs,
         env_names=env_names,
-        agent_version=agent_version
+        agent_version=agent_version,
+        plot_coordinates=plot_coordinates,
+        placement_groups=placement_groups
     )

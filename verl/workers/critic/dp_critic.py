@@ -172,7 +172,9 @@ class DataParallelPPOCritic(BasePPOCritic):
             assert len(indices) == values.size(0), f"{len(indices)} vs. {values.size()}"
             revert_indices = torch.tensor(get_reverse_idx(indices), dtype=torch.long)
             values = values[revert_indices]
-        values = values * attention_mask[:, -response_length - 1 : -1]
+        # Bug fix: https://github.com/volcengine/verl/issues/1758
+        # We don't shift the mask as the values are shifted already.
+        values = values * attention_mask[:, -response_length:]
         return values
 
     @GPUMemoryLogger(role="dp critic", logger=logger)
@@ -222,6 +224,7 @@ class DataParallelPPOCritic(BasePPOCritic):
                     returns = data["returns"]
                     response_length = responses.size(1)
 
+                    # For value loss, we also shift the response mask by 1 to exclude the last token.
                     response_mask = attention_mask[:, -response_length - 1 : -1]
 
                     vpreds = self._forward_micro_batch(data)

@@ -228,6 +228,7 @@ def create_rl_sampler(data_config, dataset):
 
     # use sampler for better ckpt resume
     if data_config.shuffle:
+        print("Shuffling dataset", data_config)
         train_dataloader_generator = torch.Generator()
         train_dataloader_generator.manual_seed(data_config.get("seed", 1))
         sampler = RandomSampler(data_source=dataset, generator=train_dataloader_generator)

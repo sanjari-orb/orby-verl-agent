@@ -649,6 +649,7 @@ class TrajectoryCollectorWithModel:
                     )
                     rm_batch.non_tensor_batch["is_action_valid"] = action_validity
                     rm_batch.non_tensor_batch["step_type"] = ["reward_model"] * batch_size
+                    rm_batch.non_tensor_batch["step_index"] = [_step] * batch_size
                     rm_batch = rm_batch.union(rm_batch_output)
 
                 # Prepare executor batch for trajectory
@@ -661,6 +662,7 @@ class TrajectoryCollectorWithModel:
                     action_validity  # Use actual action validity
                 )
                 executor_batch.non_tensor_batch["step_type"] = ["executor"] * batch_size
+                executor_batch.non_tensor_batch["step_index"] = [_step] * batch_size
                 executor_batch = executor_batch.union(executor_batch_output)
 
                 # Convert to list format
@@ -767,7 +769,7 @@ class TrajectoryCollectorWithModel:
             reward_model_dones = np.array(should_end_batch, dtype=bool)
             is_done = np.logical_or(is_done, dones)
             is_done = np.logical_or(is_done, reward_model_dones)
-            is_done = np.logical_or(is_done, np.logical_not(action_validity))
+            # is_done = np.logical_or(is_done, np.logical_not(action_validity))
 
             # Update observations for next step
             obs = next_obs
@@ -953,6 +955,7 @@ class TrajectoryCollectorWithModel:
         assert len(total_batch_list) == len(total_traj_uid)
 
         # Create trajectory data
+        # This contains flatten step-level examples from all trajectories.
         gen_batch_output: DataProto = self.gather_rollout_data(
             total_batch_list=total_batch_list,
             episode_rewards=total_episode_rewards,

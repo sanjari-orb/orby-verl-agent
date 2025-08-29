@@ -27,8 +27,13 @@ CHENGS_128_SET = [f'browsergym/subtaskbench.online.{i}' for i in range(100, 229)
 #shuffle the CHENGS_128_SET
 random.shuffle(CHENGS_128_SET)
 
+# Full eval set
+FULL_EVAL_SET = [f'browsergym/subtaskbench.online.{i}' for i in range(0, 239) if i != 189]
+
 # Training set env names
+FULL_TRAIN_SET = [f'browsergym/subtaskbench.online_train.{i}' for i in range(0, 1443)]
 TRAIN_DOC_TEST_SET = [f'browsergym/subtaskbench.online_train.{i}' for i in range(0, 244)]
+DROPDOWN_SET = [f'browsergym/subtaskbench.online_train.{i}' for i in range(244, 431)]
 
 OVERFIT_1_TASK = [
     'browsergym/subtaskbench.online.61',
@@ -119,9 +124,18 @@ if __name__ == '__main__':
         # Only split Cheng's dataset for now.
         train_set = CHENGS_128_SET[0:args.train_data_size]
         test_set = CHENGS_128_SET[args.train_data_size:args.train_data_size+args.val_data_size]
+    elif args.task_set == 'full_train_set':
+        train_set = FULL_TRAIN_SET
+        test_set = FULL_TRAIN_SET
     elif args.task_set == 'train_doc_test_set':
         train_set = TRAIN_DOC_TEST_SET
         test_set = TRAIN_DOC_TEST_SET
+    elif args.task_set == 'dropdown_set':
+        train_set = DROPDOWN_SET
+        test_set = DROPDOWN_SET
+    elif args.task_set == 'full_eval_set':
+        train_set = FULL_EVAL_SET
+        test_set = FULL_EVAL_SET
     else:
         raise ValueError(f"Invalid task set: {args.task_set}")
 

@@ -24,7 +24,7 @@ from torch.distributed.fsdp import FullyShardedDataParallel as FSDP
 from transformers import GenerationConfig, PreTrainedTokenizer, ProcessorMixin
 
 from verl.utils.device import is_cuda_available
-from verl.utils.fs import copy_to_local, is_non_local
+from verl.utils.fs import copy_to_local, is_non_local, upload_local_file_to_s3
 from verl.utils.fsdp_utils import fsdp_version, get_fsdp_state_ctx
 
 from .checkpoint_manager import BaseCheckpointManager
@@ -126,24 +126,132 @@ class FSDPCheckpointManager(BaseCheckpointManager):
         if self.lr_scheduler is not None:
             self.lr_scheduler.load_state_dict(lr_scheduler_state_dict)
 
-    def save_checkpoint(self, local_path: str, hdfs_path: str = None, global_step: int = 0, max_ckpt_to_keep=None):
-        """
-        Save an FSDP checkpoint for this rank.
+    # def save_checkpoint(self, local_path: str, hdfs_path: str = None, global_step: int = 0, max_ckpt_to_keep=None):
+    #     """
+    #     Save an FSDP checkpoint for this rank.
 
-        Writes:
-          - model & optimizer shard files
-          - extra state dict (scheduler + RNG)
-          - HF tokenizer/processor and model/config on rank 0
-          - optional full HF model under 'huggingface/' if requested
+    #     Writes:
+    #       - model & optimizer shard files
+    #       - extra state dict (scheduler + RNG)
+    #       - HF tokenizer/processor and model/config on rank 0
+    #       - optional full HF model under 'huggingface/' if requested
 
-        Rotates old checkpoints, keeping at most `max_ckpt_to_keep`.
+    #     Rotates old checkpoints, keeping at most `max_ckpt_to_keep`.
 
-        Args:
-            local_path: Target directory for checkpoint files.
-            hdfs_path: Unused (for API compatibility).
-            global_step: Current training step (used for bookkeeping).
-            max_ckpt_to_keep: Number of recent checkpoints to retain.
-        """
+    #     Args:
+    #         local_path: Target directory for checkpoint files.
+    #         hdfs_path: Unused (for API compatibility).
+    #         global_step: Current training step (used for bookkeeping).
+    #         max_ckpt_to_keep: Number of recent checkpoints to retain.
+    #     """
+    #     if local_path is None:
+    #         return
+
+    #     # record the previous global step
+    #     self.previous_global_step = global_step
+
+    #     # remove previous local_path
+    #     if max_ckpt_to_keep and isinstance(max_ckpt_to_keep, int) and max_ckpt_to_keep > 0 and len(self.previous_saved_paths) >= max_ckpt_to_keep:
+    #         keep_start = len(self.previous_saved_paths) - max_ckpt_to_keep + 1
+    #         self.remove_previous_save_local_path(self.previous_saved_paths[:keep_start])
+    #         self.previous_saved_paths = self.previous_saved_paths[keep_start:]
+
+    #     local_path = self.local_mkdir(local_path)
+    #     torch.distributed.barrier()
+
+    #     # every rank will save its own model and optim shard
+    #     state_dict_cfg = ShardedStateDictConfig(offload_to_cpu=True if is_cuda_available else False)
+    #     optim_cfg = ShardedOptimStateDictConfig(offload_to_cpu=True if is_cuda_available else False)
+    #     with warnings.catch_warnings():
+    #         warnings.simplefilter("ignore")
+    #         with get_fsdp_state_ctx(self.model, StateDictType.SHARDED_STATE_DICT, state_dict_cfg, optim_cfg):
+    #             model_state_dict = self.model.state_dict()
+    #             optimizer_state_dict = self.optimizer.state_dict() if self.optimizer is not None else None
+    #             lr_scheduler_state_dict = self.lr_scheduler.state_dict() if self.lr_scheduler is not None else None
+
+    #             extra_state_dict = {
+    #                 "lr_scheduler": lr_scheduler_state_dict,
+    #                 "rng": self.get_rng_state(),
+    #             }
+    #             model_path = os.path.join(local_path, f"model_world_size_{self.world_size}_rank_{self.rank}.pt")
+    #             optim_path = os.path.join(local_path, f"optim_world_size_{self.world_size}_rank_{self.rank}.pt")
+    #             extra_path = os.path.join(local_path, f"extra_state_world_size_{self.world_size}_rank_{self.rank}.pt")
+
+    #             print(f"[rank-{self.rank}]: Saving model to {os.path.abspath(model_path)}")
+    #             print(f"[rank-{self.rank}]: Saving optim to {os.path.abspath(optim_path)}")
+    #             print(f"[rank-{self.rank}]: Saving extra_state to {os.path.abspath(extra_path)}")
+    #             torch.save(model_state_dict, model_path)
+    #             torch.save(optimizer_state_dict, optim_path)  # TODO: address optimizer is None
+    #             torch.save(extra_state_dict, extra_path)
+
+    #     if self.rank == 0:
+    #         if fsdp_version(self.model) == 1:
+    #             unwrap_model = self.model._fsdp_wrapped_module
+    #         else:
+    #             unwrap_model = self.model
+
+    #         model_config = unwrap_model.config
+    #         if unwrap_model.can_generate() and hasattr(model_config, "name_or_path") and model_config.name_or_path:
+    #             # Some model's name_or_path is empty if not initialized from pretrained,
+    #             # in this cases, we don't save generation config.
+    #             generation_config = GenerationConfig.from_pretrained(model_config.name_or_path)
+    #             generation_config.save_pretrained(local_path)
+    #         else:
+    #             generation_config = None
+
+    #         model_config.save_pretrained(local_path)
+    #         self.processing_class.save_pretrained(local_path)
+
+    #     # wait for everyone to dump to local
+    #     torch.distributed.barrier()
+
+    #     if "hf_model" in self.checkpoint_contents:
+    #         hf_local_path = os.path.join(local_path, "huggingface")
+    #         os.makedirs(hf_local_path, exist_ok=True)
+
+    #         # Only rank 0 will save hf model and,
+    #         # offload to cpu to save LLMs which may be too large to fit in one GPU
+    #         state_dict_config = FullStateDictConfig(offload_to_cpu=True, rank0_only=True)
+    #         with get_fsdp_state_ctx(self.model, StateDictType.FULL_STATE_DICT, state_dict_config, None):
+    #             state_dict = self.model.state_dict()
+
+    #         if self.rank == 0:
+    #             if "ForTokenClassification" in model_config.architectures[0]:
+    #                 from transformers import AutoModelForTokenClassification
+
+    #                 auto_model_cls = AutoModelForTokenClassification
+    #             elif "ForCausalLM" in model_config.architectures[0]:
+    #                 from transformers import AutoModelForCausalLM
+
+    #                 auto_model_cls = AutoModelForCausalLM
+    #             elif "ForConditionalGeneration" in model_config.architectures[0]:
+    #                 from transformers import AutoModelForVision2Seq
+
+    #                 auto_model_cls = AutoModelForVision2Seq
+    #             else:
+    #                 raise NotImplementedError(f"Unknown architecture {model_config['architectures']}")
+
+    #             with init_empty_weights():
+    #                 save_model = auto_model_cls.from_config(model_config, torch_dtype=torch.bfloat16)
+    #             save_model.to_empty(device="cpu")
+
+    #             if save_model.can_generate():
+    #                 if generation_config is not None:
+    #                     save_model.generation_config = generation_config
+    #                 else:
+    #                     print(f"Warning: {self.__class__.__name__}.save_checkpoint: Generation config file not found in, using a generation config created from the model config when saving hf_model.")
+
+    #             save_model.save_pretrained(hf_local_path, state_dict=state_dict)
+    #             self.processing_class.save_pretrained(hf_local_path)
+    #             del state_dict
+    #             del save_model
+
+    #         # wait for rank0 to dump hf_model to local
+    #         torch.distributed.barrier()
+
+    #     self.previous_saved_paths.append(local_path)
+
+    def save_checkpoint(self, local_path: str, global_step: int, s3_path: str = None, max_ckpt_to_keep=None, *args, **kwargs):
         if local_path is None:
             return
 
@@ -173,9 +281,13 @@ class FSDPCheckpointManager(BaseCheckpointManager):
                     "lr_scheduler": lr_scheduler_state_dict,
                     "rng": self.get_rng_state(),
                 }
-                model_path = os.path.join(local_path, f"model_world_size_{self.world_size}_rank_{self.rank}.pt")
-                optim_path = os.path.join(local_path, f"optim_world_size_{self.world_size}_rank_{self.rank}.pt")
-                extra_path = os.path.join(local_path, f"extra_state_world_size_{self.world_size}_rank_{self.rank}.pt")
+
+                model_file = f"model_world_size_{self.world_size}_rank_{self.rank}.pt"
+                optim_file = f"optim_world_size_{self.world_size}_rank_{self.rank}.pt"
+                extra_file = f"extra_state_world_size_{self.world_size}_rank_{self.rank}.pt"
+                model_path = os.path.join(local_path, model_file)
+                optim_path = os.path.join(local_path, optim_file)
+                extra_path = os.path.join(local_path, extra_file)
 
                 print(f"[rank-{self.rank}]: Saving model to {os.path.abspath(model_path)}")
                 print(f"[rank-{self.rank}]: Saving optim to {os.path.abspath(optim_path)}")
@@ -183,7 +295,10 @@ class FSDPCheckpointManager(BaseCheckpointManager):
                 torch.save(model_state_dict, model_path)
                 torch.save(optimizer_state_dict, optim_path)  # TODO: address optimizer is None
                 torch.save(extra_state_dict, extra_path)
-
+                if s3_path is not None:
+                    upload_local_file_to_s3(os.path.join(s3_path, model_file), model_path, verbose=True)
+                    upload_local_file_to_s3(os.path.join(s3_path, optim_file), optim_path, verbose=True)
+                    upload_local_file_to_s3(os.path.join(s3_path, extra_file), extra_path, verbose=True)
         if self.rank == 0:
             if fsdp_version(self.model) == 1:
                 unwrap_model = self.model._fsdp_wrapped_module

@@ -33,22 +33,34 @@ command: |
   # Total env #: VAL_DATA_SIZE, rollout_n=1 by default for validation
   export VAL_DATA_SIZE=8
 
+  # Data seed
+  export DATA_SEED=3
+
   # RL training hyperparameters
   export PPO_GAMMA=1.0
   export PPO_LAMBDA=0.95
-  export ACTOR_LEARNING_RATE=5e-7
+  export ACTOR_LEARNING_RATE=1e-7
   export CRITIC_LEARNING_RATE=1e-5
   export CRITIC_WARMUP_STEPS=5
   export ENV_MAX_STEPS=15
   export TRAINER_TEST_FREQ=5
   export TRAINER_SAVE_FREQ=-1
   export ROLLOUT_TEMPERATURE=0.6
-  export INVALID_ACTION_PENALTY_COEF=0.15
+  export INVALID_ACTION_PENALTY_COEF=5
+  export SET_INVALID_ACTION_VALUE_TO_ZERO=False
+  export APPLY_INVALID_ACTION_PENALTY=True
   export TRAINER_TOTAL_EPOCHS=50
   export ACTOR_LR_WARMUP_STEPS_RATIO=0.0
   export ACTOR_WARMUP_STYLE='cosine'
   export CRITIC_LR_WARMUP_STEPS_RATIO=0.0
   export CRITIC_WARMUP_STYLE='cosine'
+
+  export KL_LOSS_COEF=0.05
+  export CLIP_RATIO=0.1
+  export CLIP_RATIO_LOW=0.1
+  export CLIP_RATIO_HIGH=0.1
+
+  export PLOT_COORDINATES=False
 
   # Install our public GPG key to trusted store
   curl https://repo.anaconda.com/pkgs/misc/gpgkeys/anaconda.asc | gpg --dearmor > conda.gpg
@@ -131,6 +143,7 @@ command: |
     data.truncation='error' \
     data.return_raw_chat=True \
     data.shuffle=True \
+    +data.seed=$DATA_SEED \
     +data.debug_dir=$DEBUG_DIR \
     actor_rollout_ref.model.path=/checkpoint \
     actor_rollout_ref.actor.optim.lr=$ACTOR_LEARNING_RATE \
@@ -140,14 +153,18 @@ command: |
     actor_rollout_ref.actor.ppo_mini_batch_size=8 \
     actor_rollout_ref.actor.ppo_micro_batch_size_per_gpu=1 \
     actor_rollout_ref.actor.use_kl_loss=True \
-    actor_rollout_ref.actor.kl_loss_coef=0.05 \
+    actor_rollout_ref.actor.kl_loss_coef=$KL_LOSS_COEF \
     actor_rollout_ref.actor.kl_loss_type=low_var_kl \
     actor_rollout_ref.actor.entropy_coeff=0.0 \
+    actor_rollout_ref.actor.clip_ratio=$CLIP_RATIO \
+    actor_rollout_ref.actor.clip_ratio_low=$CLIP_RATIO_LOW \
+    actor_rollout_ref.actor.clip_ratio_high=$CLIP_RATIO_HIGH \
     actor_rollout_ref.model.enable_gradient_checkpointing=True \
     actor_rollout_ref.actor.fsdp_config.param_offload=True \
     actor_rollout_ref.actor.fsdp_config.optimizer_offload=True \
-    actor_rollout_ref.actor.use_invalid_action_penalty=False \
+    actor_rollout_ref.actor.use_invalid_action_penalty=$APPLY_INVALID_ACTION_PENALTY \
     actor_rollout_ref.actor.invalid_action_penalty_coef=$INVALID_ACTION_PENALTY_COEF \
+    +actor_rollout_ref.actor.set_invalid_action_value_to_zero=$SET_INVALID_ACTION_VALUE_TO_ZERO \
     +actor_rollout_ref.actor.fsdp_config.model_dtype=float32 \
     +actor_rollout_ref.actor.use_clip_ratio_c=False \
     actor_rollout_ref.rollout.log_prob_micro_batch_size_per_gpu=1 \
@@ -183,6 +200,7 @@ command: |
     +env.env_kwargs.allow_multiple_actions=true \
     +env.env_kwargs.static_port=3000 \
     +env.agent_version=$AGENT_VERSION \
+    +env.plot_coordinates=$PLOT_COORDINATES \
     env.rollout.n=$ENV_ROLLOUT_N \
     trainer.critic_warmup=$CRITIC_WARMUP_STEPS \
     trainer.logger='["console","wandb"]' \
