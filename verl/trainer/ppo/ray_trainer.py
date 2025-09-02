@@ -988,6 +988,7 @@ class RayPPOTrainer:
                         debug_dir, f"{mode}/step_{self.global_steps}"
                     )
 
+                repeated_gen_batch = gen_batch
                 if self.config.env.rollout.n > 1 and is_train:
                     original_size = len(gen_batch)
                     repeated_gen_batch = gen_batch.repeat(self.config.env.rollout.n)
