@@ -80,6 +80,8 @@ python3 -m verl.trainer.main_ppo \
     +env.env_kwargs.allow_multiple_actions=true \
     +env.env_kwargs.static_port=3000 \
     env.rollout.n=$group_size \
+    +env.agent_version=sva_v4 \
+    +env.plot_coordinates=False \
     trainer.critic_warmup=5 \
     trainer.logger='["console","wandb"]' \
     trainer.project_name='verl_agent_subtask' \
