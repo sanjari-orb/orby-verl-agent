@@ -15,6 +15,7 @@
 
 # -*- coding: utf-8 -*-
 """File-system agnostic IO APIs"""
+from typing import Optional
 
 import hashlib
 import os
@@ -189,7 +190,29 @@ def _check_directory_structure(folder_path, record_file):
     return existing_entries == recorded_entries
 
 
-def copy_to_local(src: str, cache_dir=None, filelock=".file.lock", verbose=False, always_recopy=False, use_shm:bool=False) -> str:
+# def copy_to_local(src: str, cache_dir=None, filelock=".file.lock", verbose=False, always_recopy=False, use_shm:bool=False) -> str:
+#     """Copy files/directories from HDFS to local cache with validation.
+
+#     Args:
+#         src (str): Source path - HDFS path (hdfs://...) or local filesystem path
+#         cache_dir (str, optional): Local directory for cached files. Uses system tempdir if None
+#         filelock (str): Base name for file lock. Defaults to ".file.lock"
+#         verbose (bool): Enable copy operation logging. Defaults to False
+#         always_recopy (bool): Force fresh copy ignoring cache. Defaults to False
+#         use_shm (bool): Enable shared memory copy. Defaults to False
+
+#     Returns:
+#         str: Local filesystem path to copied resource
+#     """
+#     # Save to a local path for persistence.
+#     local_path = copy_local_path_from_hdfs(src, cache_dir, filelock, verbose, always_recopy)
+#     # Load into shm to improve efficiency.
+#     if use_shm:
+#         return copy_to_shm(local_path)
+#     return local_path
+
+
+def copy_to_local(src: str, cache_dir=None, filelock='.file.lock', verbose=False, recursive: Optional[bool]=None, always_recopy: bool=False, use_shm:bool=False) -> str:
     """Copy files/directories from HDFS to local cache with validation.
 
     Args:
@@ -197,21 +220,66 @@ def copy_to_local(src: str, cache_dir=None, filelock=".file.lock", verbose=False
         cache_dir (str, optional): Local directory for cached files. Uses system tempdir if None
         filelock (str): Base name for file lock. Defaults to ".file.lock"
         verbose (bool): Enable copy operation logging. Defaults to False
+        recursive (bool, optional): Whether to recursively copy directories. Should be set to True for directory paths. Defaults to None
         always_recopy (bool): Force fresh copy ignoring cache. Defaults to False
-        use_shm (bool): Enable shared memory copy. Defaults to False
 
     Returns:
         str: Local filesystem path to copied resource
     """
-    # Save to a local path for persistence.
-    local_path = copy_local_path_from_hdfs(src, cache_dir, filelock, verbose, always_recopy)
-    # Load into shm to improve efficiency.
-    if use_shm:
-        return copy_to_shm(local_path)
-    return local_path
+    if src.startswith(_HDFS_PREFIX) or src.startswith(_S3_PREFIX):
+        return copy_local_path_from_remote(src, cache_dir, filelock, verbose, recursive=recursive)
 
-def copy_local_path_from_hdfs(src: str, cache_dir=None, filelock=".file.lock", verbose=False, always_recopy=False) -> str:
-    """Deprecated. Please use copy_to_local instead."""
+    return src
+
+
+# def copy_local_path_from_hdfs(src: str, cache_dir=None, filelock=".file.lock", verbose=False, always_recopy=False) -> str:
+#     """Deprecated. Please use copy_to_local instead."""
+#     from filelock import FileLock
+
+#     assert src[-1] != "/", f"Make sure the last char in src is not / because it will cause error. Got {src}"
+
+#     if is_non_local(src):
+#         # download from hdfs to local
+#         if cache_dir is None:
+#             # get a temp folder
+#             cache_dir = tempfile.gettempdir()
+#         os.makedirs(cache_dir, exist_ok=True)
+#         assert os.path.exists(cache_dir)
+#         local_path = get_local_temp_path(src, cache_dir)
+#         # get a specific lock
+#         filelock = md5_encode(src) + ".lock"
+#         lock_file = os.path.join(cache_dir, filelock)
+#         with FileLock(lock_file=lock_file):
+#             if always_recopy and os.path.exists(local_path):
+#                 if os.path.isdir(local_path):
+#                     shutil.rmtree(local_path, ignore_errors=True)
+#                 else:
+#                     os.remove(local_path)
+#             if not os.path.exists(local_path):
+#                 if verbose:
+#                     print(f"Copy from {src} to {local_path}")
+#                 copy(src, local_path)
+#                 if os.path.isdir(local_path):
+#                     _record_directory_structure(local_path)
+#             elif os.path.isdir(local_path):
+#                 # always_recopy=False, local path exists, and it is a folder: check whether there is anything missed
+#                 record_file = os.path.join(local_path, ".directory_record.txt")
+#                 if not _check_directory_structure(local_path, record_file):
+#                     if verbose:
+#                         print(f"Recopy from {src} to {local_path} due to missing files or directories.")
+#                     shutil.rmtree(local_path, ignore_errors=True)
+#                     copy(src, local_path)
+#                     _record_directory_structure(local_path)
+#         return local_path
+#     else:
+#         return src
+
+
+def copy_local_path_from_remote(src: str, cache_dir=None, filelock='.file.lock', verbose=False, recursive: Optional[bool]=None, always_recopy: bool=False) -> str:
+    """
+    Used to download files from a remote source (S3 or HDFS).
+    Deprecated. Please use copy_to_local which calls this function.
+    """
     from filelock import FileLock
 
     assert src[-1] != "/", f"Make sure the last char in src is not / because it will cause error. Got {src}"
@@ -235,10 +303,17 @@ def copy_local_path_from_hdfs(src: str, cache_dir=None, filelock=".file.lock", v
                     os.remove(local_path)
             if not os.path.exists(local_path):
                 if verbose:
-                    print(f"Copy from {src} to {local_path}")
-                copy(src, local_path)
-                if os.path.isdir(local_path):
-                    _record_directory_structure(local_path)
+                    print(f'Copy from {src} to {local_path}')
+                if src.startswith(_S3_PREFIX):
+                    from verl.utils.s3_io import bulk_download, file_download, parse_uri
+                    bucket, key_or_prefix, recursive = parse_uri(src, is_dir=recursive)
+
+                    if recursive:
+                        bulk_download(bucket, key_or_prefix, local_path)
+                    else:
+                        file_download(bucket, key_or_prefix, local_path)
+                else:
+                    copy(src, local_path)
             elif os.path.isdir(local_path):
                 # always_recopy=False, local path exists, and it is a folder: check whether there is anything missed
                 record_file = os.path.join(local_path, ".directory_record.txt")
@@ -251,6 +326,7 @@ def copy_local_path_from_hdfs(src: str, cache_dir=None, filelock=".file.lock", v
         return local_path
     else:
         return src
+
 
 def upload_local_file_to_s3(s3_path: str, local_path: str, cache_dir=None, filelock='.file.lock', verbose=False) -> None:
     from filelock import FileLock

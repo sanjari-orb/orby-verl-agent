@@ -6,7 +6,7 @@ ENGINE=${1:-vllm}
 pkill chrome
 
 # Clear debug folder
-DEBUG_DIR=s3://orby-llm/debug_output/test_ppo_10
+DEBUG_DIR=s3://orby-llm/debug_output/debug_run
 aws s3 rm --recursive $DEBUG_DIR
 
 # Environment and training parameters
@@ -34,7 +34,7 @@ python3 -m verl.trainer.main_ppo \
     data.return_raw_chat=True \
     data.shuffle=True \
     +data.debug_dir=$DEBUG_DIR \
-    actor_rollout_ref.model.path=/checkpoints/exp_10 \
+    actor_rollout_ref.model.path=Qwen/Qwen2.5-VL-3B-Instruct \
     actor_rollout_ref.actor.optim.lr=5e-7 \
     actor_rollout_ref.model.use_remove_padding=False \
     actor_rollout_ref.actor.ppo_mini_batch_size=8 \
@@ -64,7 +64,7 @@ python3 -m verl.trainer.main_ppo \
     actor_rollout_ref.actor.invalid_action_penalty_coef=0.15 \
     critic.optim.lr=1e-5 \
     critic.model.use_remove_padding=False \
-    critic.model.path=/checkpoints/exp_10 \
+    critic.model.path=Qwen/Qwen2.5-VL-3B-Instruct \
     critic.model.enable_gradient_checkpointing=True \
     critic.ppo_micro_batch_size_per_gpu=1 \
     critic.model.fsdp_config.param_offload=True \
