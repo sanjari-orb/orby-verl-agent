@@ -1269,7 +1269,7 @@ class TrajectoryCollectorWithModel:
             tasks.append(("json", debugging_data_row, json_file_path))
 
         # Execute all file write tasks in parallel
-        with ThreadPoolExecutor(max_workers=16) as executor:
+        with ThreadPoolExecutor(max_workers=32) as executor:
             futures = []
             for task_type, data, file_path in tasks:
                 if task_type == "pb":
