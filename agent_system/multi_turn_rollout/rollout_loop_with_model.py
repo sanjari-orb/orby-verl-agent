@@ -58,10 +58,13 @@ from orby.digitalagent.actions.browsergym_actions import (
 
 # Import trajectory recording utilities
 from orby.trajectory_collector.utils import record_utils
+from orby.digitalagent.utils import file_utils
 from fm.trajectory_data_pb2 import TrajectoryData
 from fm import action_data_pb2
 import os
 import ray
+import warnings
+import json
 
 
 # Define response parsing tags (from sva_v3.py)
@@ -1198,8 +1201,6 @@ class TrajectoryCollectorWithModel:
             trajectory_data: TrajectoryData proto to save
             file_path: Path to save the pb file
         """
-        from orby.digitalagent.utils import file_utils
-
         with file_utils.open(file_path, "wb") as f:
             f.write(trajectory_data.SerializeToString())
 
@@ -1210,9 +1211,6 @@ class TrajectoryCollectorWithModel:
             data: Dictionary data to save as JSON
             file_path: Path to save the JSON file
         """
-        import json
-        from orby.digitalagent.utils import file_utils
-
         with file_utils.open(file_path, "w") as f:
             json.dump(data, f, indent=2)
 
