@@ -701,10 +701,24 @@ class SubtaskWorker:
         self.output_queue = None
         self.timeout_seconds = env_kwargs.get("timeout_seconds", 60)  # Default 1 minute timeout
         self.is_bad_worker = False  # Track if this worker has timed out
+        self.is_done = False  # Track if this worker is done (terminated/truncated)
         self.last_results = {}  # Store last results for each method when worker is bad
 
     def is_bad_worker(self):
         return self.is_bad_worker
+
+    def _get_dummy_result(self, method_name: str):
+        """Get dummy result for a given method when worker is done or bad."""
+        if method_name == 'reset':
+            # Return empty observation and info for reset
+            return DUMMY_OBS, {'env_name': '', 'goal': '', 'won': False}
+        elif method_name == 'step':
+            # Return empty observation, zero reward, done=True, and info
+            return DUMMY_OBS, 0.0, True, {'env_name': '', 'terminated': True, 'truncated': False, 'won': False}
+        elif method_name == 'close':
+            return None
+        else:
+            raise RuntimeError(f"No dummy result available for method: {method_name}")
         
     def _start_worker_process(self):
         """Start the worker process with input/output queues."""
@@ -724,23 +738,19 @@ class SubtaskWorker:
         
     def _call_worker_method(self, method_name: str, *args, **kwargs):
         """Call a method on the worker process with timeout handling."""
+        # If worker is done, return dummy results
+        if self.is_done:
+            print(f"Worker is marked as done, returning dummy result for {method_name}")
+            return self._get_dummy_result(method_name)
+        
         # If worker is bad, directly return previous results without calling input_queue
         if self.is_bad_worker:
-            logger.warning(f"Worker is marked as bad, returning previous result for {method_name}")
+            print(f"Worker is marked as bad, returning previous result for {method_name}")
             if method_name in self.last_results:
                 return self.last_results[method_name]
             else:
                 # Return default values if no previous result exists
-                if method_name == 'reset':
-                    # Return empty observation and info for reset
-                    return DUMMY_OBS, {'env_name': '', 'goal': '', 'won': False}
-                elif method_name == 'step':
-                    # Return empty observation, zero reward, done=True, and info
-                    return DUMMY_OBS, 0.0, True, {'env_name': '', 'terminated': True, 'truncated': False, 'won': False}
-                elif method_name == 'close':
-                    return None
-                else:
-                    raise RuntimeError(f"Bad worker has no previous result for method: {method_name}")
+                return self._get_dummy_result(method_name)
         
         self._start_worker_process()
         
@@ -773,16 +783,7 @@ class SubtaskWorker:
                     return self.last_results[method_name]
                 else:
                     # Return default values if no previous result exists
-                    if method_name == 'reset':
-                        # Return empty observation and info for reset
-                        return DUMMY_OBS, {'env_name': '', 'goal': '', 'won': False}
-                    elif method_name == 'step':
-                        # Return empty observation, zero reward, done=True, and info
-                        return DUMMY_OBS, 0.0, True, {'env_name': '', 'terminated': True, 'truncated': False, 'won': False}
-                    elif method_name == 'close':
-                        return None
-                    else:
-                        raise RuntimeError(f"Bad worker has no previous result for method: {method_name}")
+                    return self._get_dummy_result(method_name)
                 
         except Exception as e:
             # Kill process on any error to ensure clean state
@@ -836,7 +837,13 @@ class SubtaskWorker:
 
     def step(self, action: str) -> Tuple[Any, float, bool, Dict[str, Any]]:
         """Execute a step in the environment with timeout protection."""
-        return self._call_worker_method('step', action)
+        obs, reward, done, info = self._call_worker_method('step', action)
+        
+        # Mark worker as done if episode is done
+        if done:
+            self.is_done = True
+        
+        return obs, reward, done, info
 
     def close(self):
         """Close the worker and clean up resources."""

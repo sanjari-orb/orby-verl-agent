@@ -64,6 +64,7 @@ python3 -m verl.trainer.main_ppo \
     actor_rollout_ref.actor.use_invalid_action_penalty=True \
     actor_rollout_ref.actor.invalid_action_penalty_coef=0.15 \
     +actor_rollout_ref.actor.set_invalid_action_value_to_zero=False \
+    +actor_rollout_ref.actor.shuffle_ppo_step_data=True \
     critic.optim.lr=1e-5 \
     critic.model.use_remove_padding=False \
     critic.model.path=Qwen/Qwen2.5-VL-3B-Instruct \
@@ -72,6 +73,7 @@ python3 -m verl.trainer.main_ppo \
     critic.model.fsdp_config.param_offload=True \
     critic.model.fsdp_config.optimizer_offload=True \
     +critic.model.fsdp_config.model_dtype=bfloat16 \
+    +critic.shuffle_ppo_step_data=True \
     algorithm.use_kl_in_reward=False \
     env.env_name=Subtask \
     env.seed=0 \

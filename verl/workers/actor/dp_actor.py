@@ -314,6 +314,11 @@ class DataParallelPPOActor(BasePPOActor):
 
     @GPUMemoryLogger(role="dp actor", logger=logger)
     def update_policy(self, data: DataProto):
+        if self.config.shuffle_ppo_step_data:
+            indices = list(range(len(data)))
+            random.shuffle(indices)
+            data.reorder(np.array(indicies, dtype=np.int32))
+
         # make sure we are in training mode
         self.actor_module.train()
 

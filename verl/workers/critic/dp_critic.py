@@ -18,6 +18,7 @@ Implement a multiprocess PPOCritic
 import itertools
 import logging
 import os
+import random
 
 import torch
 import torch.distributed
@@ -179,6 +180,11 @@ class DataParallelPPOCritic(BasePPOCritic):
 
     @GPUMemoryLogger(role="dp critic", logger=logger)
     def update_critic(self, data: DataProto):
+        if self.config.shuffle_ppo_step_data:
+            indices = list(range(len(data)))
+            random.shuffle(indices)
+            data.reorder(np.array(indicies, dtype=np.int32))
+
         # make sure we are in training mode
         self.critic_module.train()
         metrics = {}
