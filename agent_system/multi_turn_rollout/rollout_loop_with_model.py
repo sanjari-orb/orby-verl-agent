@@ -232,7 +232,7 @@ class TrajectoryCollectorWithModel:
         self,
         gen_batch: DataProto,
         obs: Dict,
-        num_threads: int = 32,
+        num_threads: int = 64,
     ) -> DataProto:
         """
         Process a batch of observation samples, converting environment observations into model-processable format.
@@ -810,6 +810,7 @@ class TrajectoryCollectorWithModel:
         is_bad_nodes = [ray.get(w.is_bad_worker.remote()) for w in envs.envs._workers]
         bad_node_index = [bi for bi, bv in enumerate(is_bad_nodes) if bv]
         print('Remove timeout trajectories:', is_bad_nodes)
+        goals = [bv for bi, bv in enumerate(goals) if bi not in bad_node_index]
         total_infos = [bv for bi, bv in enumerate(total_infos) if bi not in bad_node_index]
         total_batch_list = [bv for bi, bv in enumerate(total_batch_list) if bi not in bad_node_index]
         trajectory_data_list = [bv for bi, bv in enumerate(trajectory_data_list) if bi not in bad_node_index]

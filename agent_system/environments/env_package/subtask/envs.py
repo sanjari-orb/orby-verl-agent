@@ -26,6 +26,7 @@ import multiprocessing
 import queue
 import psutil
 import re
+from concurrent.futures import ThreadPoolExecutor
 from typing import List, Dict, Any, Optional, Tuple
 from PIL import Image, ImageDraw
 
@@ -50,6 +51,15 @@ try:
 except ImportError as e:
     logger.warning(f"Digital agent components not available: {e}")
     DIGITAL_AGENT_AVAILABLE = False
+
+
+DUMMY_OBS = {
+    'url': '',
+    'goal': '',
+    'screenshot': np.zeros((28, 28, 3), dtype=np.uint8),
+    'dom_object': {},
+    'axtree_object': {},
+}
 
 
 def find_unused_port():
@@ -723,10 +733,10 @@ class SubtaskWorker:
                 # Return default values if no previous result exists
                 if method_name == 'reset':
                     # Return empty observation and info for reset
-                    return {}, {'env_name': '', 'goal': '', 'won': False}
+                    return DUMMY_OBS, {'env_name': '', 'goal': '', 'won': False}
                 elif method_name == 'step':
                     # Return empty observation, zero reward, done=True, and info
-                    return {}, 0.0, True, {'env_name': '', 'terminated': True, 'truncated': False, 'won': False}
+                    return DUMMY_OBS, 0.0, True, {'env_name': '', 'terminated': True, 'truncated': False, 'won': False}
                 elif method_name == 'close':
                     return None
                 else:
@@ -741,7 +751,9 @@ class SubtaskWorker:
             # Wait for result with timeout
             try:
                 status, result = self.output_queue.get(timeout=self.timeout_seconds)
-                
+                import random
+                if random.random() > 0.7:
+                    raise ValueError("test dummy")
                 if status == 'error':
                     # If it's an exception, re-raise it
                     if isinstance(result, Exception):
@@ -753,18 +765,27 @@ class SubtaskWorker:
                 self.last_results[method_name] = result
                 return result
                 
-            except queue.Empty:
+            except Exception as e:
                 # Timeout occurred - mark worker as bad and kill the process
-                logger.warning(f"Worker process timed out after {self.timeout_seconds} seconds for method {method_name}")
+                print(f'Subtask worker call method error: {e}')
                 self.is_bad_worker = True  # Mark this worker as bad
                 self._kill_worker_process()
                 
                 # Return last known result if available
                 if method_name in self.last_results:
-                    logger.warning(f"Returning previous result for {method_name} after timeout")
                     return self.last_results[method_name]
                 else:
-                    raise RuntimeError(f"Worker process timed out after {self.timeout_seconds} seconds with no previous result")
+                    # Return default values if no previous result exists
+                    if method_name == 'reset':
+                        # Return empty observation and info for reset
+                        return DUMMY_OBS, {'env_name': '', 'goal': '', 'won': False}
+                    elif method_name == 'step':
+                        # Return empty observation, zero reward, done=True, and info
+                        return DUMMY_OBS, 0.0, True, {'env_name': '', 'terminated': True, 'truncated': False, 'won': False}
+                    elif method_name == 'close':
+                        return None
+                    else:
+                        raise RuntimeError(f"Bad worker has no previous result for method: {method_name}")
                 
         except Exception as e:
             # Kill process on any error to ensure clean state
@@ -1016,10 +1037,13 @@ class SubtaskMultiProcessEnv(gym.Env):
                 f"Expected {self.env_num} observations, got {len(obs_list)}"
             )
 
-        prompts = []
-        for i, obs in enumerate(obs_list):
-            prompt_dict = self.prompt_builders[i].build_executor_prompt(obs)
-            prompts.append(prompt_dict)
+        def build_prompt(i, obs):
+            return self.prompt_builders[i].build_executor_prompt(obs)
+
+        # Use ThreadPoolExecutor with 64 threads to parallelize prompt building
+        with ThreadPoolExecutor(max_workers=64) as executor:
+            futures = [executor.submit(build_prompt, i, obs) for i, obs in enumerate(obs_list)]
+            prompts = [future.result() for future in futures]
 
         return prompts
 

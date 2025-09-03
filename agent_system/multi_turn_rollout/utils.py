@@ -113,9 +113,9 @@ def adjust_batch(config, data: DataProto, mode="copy") -> DataProto:
         del data
     elif mode == "copy":
         to_add = size_divisor - remainder
-        dup_indices = np.random.choice(bs, to_add, replace=False)
+        # Set replace=True to bypass extreme case that bs < to_add.
+        dup_indices = np.random.choice(bs, to_add, replace=True)
         dup_proto = data.select_idxs(dup_indices)
-
         adjusted_batch = DataProto.concat([data, dup_proto])
     else:
         raise ValueError(f"Unsupported mode: {mode}")
