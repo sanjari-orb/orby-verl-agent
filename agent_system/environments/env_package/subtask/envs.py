@@ -751,9 +751,6 @@ class SubtaskWorker:
             # Wait for result with timeout
             try:
                 status, result = self.output_queue.get(timeout=self.timeout_seconds)
-                import random
-                if random.random() > 0.7:
-                    raise ValueError("test dummy")
                 if status == 'error':
                     # If it's an exception, re-raise it
                     if isinstance(result, Exception):
