@@ -376,11 +376,13 @@ class TrajectoryCollectorWithModel:
                    rm_responses, rm_batch_output, rm_batch, and rm_prompts will be None for sva_v4
         """
         # Step 1: Generate executor responses for all environments (no reward model)
-        with _timer("step1_executor_call_preprocess", timing_raw):
+        with _timer("step1_executor_call_build_prompts", timing_raw):
             executor_prompts = envs.envs.build_executor_prompts(obs)
+        with _timer("step1_executor_call_preprocess_batch", timing_raw):
             executor_batch = self.preprocess_batch(
                 gen_batch=gen_batch, obs=executor_prompts
             )
+        with _timer("step1_executor_call_prepare_batch", timing_raw):
             executor_batch_input = self._prepare_batch_for_generation(
                 executor_batch, gen_batch
             )
