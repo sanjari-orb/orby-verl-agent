@@ -61,6 +61,8 @@ from orby.trajectory_collector.utils import record_utils
 from fm.trajectory_data_pb2 import TrajectoryData
 from fm import action_data_pb2
 import os
+import ray
+
 
 # Define response parsing tags (from sva_v3.py)
 SVA_THINKING_TAG = "thinking"
@@ -791,6 +793,19 @@ class TrajectoryCollectorWithModel:
         # episode_rewards[episode_rewards == 0.0] = -1.0
         # print('Final trajectory rewards', episode_rewards)
 
+        # Set bad trajectory length to 0.
+        is_bad_nodes = [ray.get(w.is_bad_worker.remote()) for w in envs.envs._workers]
+        bad_node_index = [bi for bi, bv in enumerate(is_bad_nodes) if bv]
+        print('Remove timeout trajectories:', is_bad_nodes)
+        total_infos = [bv for bi, bv in enumerate(total_infos) if bi not in bad_node_index]
+        total_batch_list = [bv for bi, bv in enumerate(total_batch_list) if bi not in bad_node_index]
+        trajectory_data_list = [bv for bi, bv in enumerate(trajectory_data_list) if bi not in bad_node_index]
+        episode_rewards = [bv for bi, bv in enumerate(episode_rewards) if bi not in bad_node_index]
+        episode_rewards = np.array(episode_rewards, dtype=np.float32)
+        episode_lengths = [bv for bi, bv in enumerate(episode_lengths) if bi not in bad_node_index]
+        episode_lengths = np.array(episode_lengths, dtype=np.int32)
+        traj_uid = [bv for bi, bv in enumerate(traj_uid) if bi not in bad_node_index]
+
         success: Dict[str, np.ndarray] = envs.success_evaluator(
             total_infos=total_infos,
             total_batch_list=total_batch_list,
@@ -807,7 +822,6 @@ class TrajectoryCollectorWithModel:
                 goals=goals,
                 traj_uid=traj_uid,
                 debug_dir=debug_dir,
-                batch_size=batch_size,
                 total_infos=total_infos,
             )
 
@@ -1196,7 +1210,6 @@ class TrajectoryCollectorWithModel:
         goals: List[str],
         traj_uid: np.ndarray,
         debug_dir: str,
-        batch_size: int,
         total_infos: List[List[Dict]],
     ):
         """Save trajectory data proto files for each environment using multithreading.
@@ -1208,14 +1221,13 @@ class TrajectoryCollectorWithModel:
             goals: Goals for each environment
             traj_uid: Trajectory UIDs for each environment
             debug_dir: Debug output directory
-            batch_size: Number of environments
         """
         from orby.digitalagent.utils import file_utils
 
         # Prepare all data first
         tasks = []
 
-        for i in range(batch_size):
+        for i in range(len(trajectory_data_list)):
             # Create directory for each environment using trajectory UID
             env_debug_dir = os.path.join(debug_dir, f"env_{i}_{str(traj_uid[i])[:8]}")
             file_utils.makedirs(env_debug_dir, exist_ok=True)
@@ -1257,7 +1269,7 @@ class TrajectoryCollectorWithModel:
             tasks.append(("json", debugging_data_row, json_file_path))
 
         # Execute all file write tasks in parallel
-        with ThreadPoolExecutor(max_workers=min(batch_size * 2, 16)) as executor:
+        with ThreadPoolExecutor(max_workers=16) as executor:
             futures = []
             for task_type, data, file_path in tasks:
                 if task_type == "pb":

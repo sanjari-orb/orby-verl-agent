@@ -997,7 +997,7 @@ class RayPPOTrainer:
                     )
 
                 # Split batch using make_iterator API
-                world_size = actor_rollout_wg.world_size
+                world_size = self.config.env.get('concurrent_envs', actor_rollout_wg.world_size)
                 batch_size = len(repeated_gen_batch)
 
                 # Ensure batch size is divisible by world_size

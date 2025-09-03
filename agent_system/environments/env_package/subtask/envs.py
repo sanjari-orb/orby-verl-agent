@@ -613,7 +613,7 @@ class _SubtaskWorkerImpl:
 
         if action is None:
             print(f'Got None action for {self.current_env_name}, returning last obs/info')
-            # Return the last observation and info when action is None
+            # Return the last observation and info when action is None (usually invalid action parsed)
             if self.last_obs is not None and self.last_info is not None:
                 return self.last_obs, 0.0, False, self.last_info
             else:
@@ -690,6 +690,11 @@ class SubtaskWorker:
         self.input_queue = None
         self.output_queue = None
         self.timeout_seconds = env_kwargs.get("timeout_seconds", 60)  # Default 1 minute timeout
+        self.is_bad_worker = False  # Track if this worker has timed out
+        self.last_results = {}  # Store last results for each method when worker is bad
+
+    def is_bad_worker(self):
+        return self.is_bad_worker
         
     def _start_worker_process(self):
         """Start the worker process with input/output queues."""
@@ -709,6 +714,24 @@ class SubtaskWorker:
         
     def _call_worker_method(self, method_name: str, *args, **kwargs):
         """Call a method on the worker process with timeout handling."""
+        # If worker is bad, directly return previous results without calling input_queue
+        if self.is_bad_worker:
+            logger.warning(f"Worker is marked as bad, returning previous result for {method_name}")
+            if method_name in self.last_results:
+                return self.last_results[method_name]
+            else:
+                # Return default values if no previous result exists
+                if method_name == 'reset':
+                    # Return empty observation and info for reset
+                    return {}, {'env_name': '', 'goal': '', 'won': False}
+                elif method_name == 'step':
+                    # Return empty observation, zero reward, done=True, and info
+                    return {}, 0.0, True, {'env_name': '', 'terminated': True, 'truncated': False, 'won': False}
+                elif method_name == 'close':
+                    return None
+                else:
+                    raise RuntimeError(f"Bad worker has no previous result for method: {method_name}")
+        
         self._start_worker_process()
         
         try:
@@ -725,14 +748,23 @@ class SubtaskWorker:
                         raise result
                     else:
                         raise RuntimeError(f"Worker process error: {result}")
-                        
+                
+                # Store successful result for potential future use
+                self.last_results[method_name] = result
                 return result
                 
             except queue.Empty:
-                # Timeout occurred - kill the process and all its children
+                # Timeout occurred - mark worker as bad and kill the process
                 logger.warning(f"Worker process timed out after {self.timeout_seconds} seconds for method {method_name}")
+                self.is_bad_worker = True  # Mark this worker as bad
                 self._kill_worker_process()
-                raise RuntimeError(f"Worker process timed out after {self.timeout_seconds} seconds")
+                
+                # Return last known result if available
+                if method_name in self.last_results:
+                    logger.warning(f"Returning previous result for {method_name} after timeout")
+                    return self.last_results[method_name]
+                else:
+                    raise RuntimeError(f"Worker process timed out after {self.timeout_seconds} seconds with no previous result")
                 
         except Exception as e:
             # Kill process on any error to ensure clean state

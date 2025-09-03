@@ -6,18 +6,19 @@ ENGINE=${1:-vllm}
 pkill chrome
 
 # Clear debug folder
-DEBUG_DIR=s3://orby-llm/debug_output/debug_run
+DEBUG_DIR=s3://orby-llm/debug_output/debug_run_1
 aws s3 rm --recursive $DEBUG_DIR
 
 # Environment and training parameters
-train_data_size=8
+train_data_size=32
 val_data_size=8
-group_size=1
+group_size=2
 
 # We only use data preparation to indicate the modality and the data size.
 python3 -m examples.data_preprocess.prepare_subtask \
     --train_data_size 16 \
-    --val_data_size 16
+    --val_data_size 16 \
+    --task_set full_eval_set
 
 python3 -m verl.trainer.main_ppo \
     algorithm.adv_estimator=gae \
@@ -62,6 +63,7 @@ python3 -m verl.trainer.main_ppo \
     +actor_rollout_ref.ref.fsdp_config.model_dtype=bfloat16 \
     actor_rollout_ref.actor.use_invalid_action_penalty=True \
     actor_rollout_ref.actor.invalid_action_penalty_coef=0.15 \
+    +actor_rollout_ref.actor.set_invalid_action_value_to_zero=False \
     critic.optim.lr=1e-5 \
     critic.model.use_remove_padding=False \
     critic.model.path=Qwen/Qwen2.5-VL-3B-Instruct \
@@ -82,6 +84,7 @@ python3 -m verl.trainer.main_ppo \
     env.rollout.n=$group_size \
     +env.agent_version=sva_v4 \
     +env.plot_coordinates=False \
+    +env.concurrent_envs=64 \
     trainer.critic_warmup=5 \
     trainer.logger='["console","wandb"]' \
     trainer.project_name='verl_agent_subtask' \
@@ -89,6 +92,6 @@ python3 -m verl.trainer.main_ppo \
     trainer.n_gpus_per_node=8 \
     trainer.nnodes=1 \
     trainer.save_freq=-1 \
-    trainer.test_freq=5 \
+    trainer.test_freq=-1 \
     trainer.total_epochs=100 \
-    trainer.val_before_train=True $@
+    trainer.val_before_train=False $@
