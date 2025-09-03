@@ -891,9 +891,7 @@ class SubtaskMultiProcessEnv(gym.Env):
                     placement_group=placement_group,
                     placement_group_bundle_index=0
                 ).remote(seed + i, self._env_kwargs)
-                self._workers.append(worker)
-                
-                print(f"Created worker {i} on placement group {i}")
+                self._workers.append(worker)                
         except Exception as e:
             logger.error(f"Failed to create workers: {e}")
             # Clean up any created workers

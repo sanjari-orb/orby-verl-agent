@@ -820,7 +820,6 @@ class RayPPOTrainer:
             for pg in self._training_placement_groups:
                 try:
                     ray.util.remove_placement_group(pg)
-                    print(f"Removed training placement group: {pg}")
                 except Exception as e:
                     print(f"Warning: Error removing training placement group {pg}: {e}")
             self._training_placement_groups = None
@@ -831,7 +830,6 @@ class RayPPOTrainer:
             for pg in self._validation_placement_groups:
                 try:
                     ray.util.remove_placement_group(pg)
-                    print(f"Removed validation placement group: {pg}")
                 except Exception as e:
                     print(f"Warning: Error removing validation placement group {pg}: {e}")
             self._validation_placement_groups = None

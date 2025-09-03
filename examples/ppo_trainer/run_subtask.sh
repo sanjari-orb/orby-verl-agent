@@ -81,6 +81,7 @@ python3 -m verl.trainer.main_ppo \
     +env.env_kwargs.viewport_height=859 \
     +env.env_kwargs.allow_multiple_actions=true \
     +env.env_kwargs.static_port=3000 \
+    +env.env_kwargs.timeout_seconds=30 \
     env.rollout.n=$group_size \
     +env.agent_version=sva_v4 \
     +env.plot_coordinates=False \

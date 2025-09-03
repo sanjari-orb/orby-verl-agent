@@ -232,6 +232,7 @@ class TrajectoryCollectorWithModel:
         self,
         gen_batch: DataProto,
         obs: Dict,
+        num_threads: int = 32,
     ) -> DataProto:
         """
         Process a batch of observation samples, converting environment observations into model-processable format.
@@ -242,22 +243,31 @@ class TrajectoryCollectorWithModel:
                 - 'text' (None or List[str]): Text observation data
                 - 'image' (np.ndarray or torch.Tensor): Image observation data
                 - 'anchor' (None or Any): Anchor observation without any histories or additional info. (for GiGPO only).
+            num_threads (int): Number of threads for parallel processing (default: 32)
 
         Returns:
             DataProto: Contains processed batch data with preserved metadata
         """
         batch_size = len(gen_batch.batch["input_ids"])
-        processed_samples = []
+        processed_samples = [None] * batch_size
 
-        # Process each sample in parallel
-        for item in range(batch_size):
-            # Extract per-sample observations
-            processed = self.preprocess_single_sample(
-                item=item,
-                gen_batch=gen_batch,
-                obs=obs,
-            )
-            processed_samples.append(processed)
+        # Process each sample in parallel using ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=num_threads) as executor:
+            # Submit all tasks to the thread pool
+            futures = {}
+            for item in range(batch_size):
+                future = executor.submit(
+                    self.preprocess_single_sample,
+                    item=item,
+                    gen_batch=gen_batch,
+                    obs=obs,
+                )
+                futures[future] = item
+
+            # Collect results as they complete
+            for future in futures:
+                item = futures[future]
+                processed_samples[item] = future.result()
 
         # Aggregate batch data
         batch = collate_fn(processed_samples)
@@ -784,7 +794,7 @@ class TrajectoryCollectorWithModel:
             print("Trajectory rewards", episode_rewards)
             print("Episode length", episode_lengths)
             print("Env done", dones)
-            print("RM done", reward_model_dones)
+            #print("RM done", reward_model_dones)
             print("Action invalid", np.logical_not(action_validity))
             print("Final done", is_done)
 
@@ -796,7 +806,7 @@ class TrajectoryCollectorWithModel:
         # episode_rewards[episode_rewards == 0.0] = -1.0
         # print('Final trajectory rewards', episode_rewards)
 
-        # Set bad trajectory length to 0.
+        # Remove bad trajectories.
         is_bad_nodes = [ray.get(w.is_bad_worker.remote()) for w in envs.envs._workers]
         bad_node_index = [bi for bi, bv in enumerate(is_bad_nodes) if bv]
         print('Remove timeout trajectories:', is_bad_nodes)
