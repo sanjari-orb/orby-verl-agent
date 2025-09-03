@@ -636,7 +636,8 @@ def make_envs(config):
             'viewport_width': config.env.env_kwargs.get('viewport_width', 1280),
             'viewport_height': config.env.env_kwargs.get('viewport_height', 720),
             'allow_multiple_actions': config.env.env_kwargs.get('allow_multiple_actions', True),
-            'static_port': config.env.env_kwargs.get('static_port', 3000)
+            'static_port': config.env.env_kwargs.get('static_port', 3000),
+            'timeout_seconds': config.env.env_kwargs.get('timeout_seconds', 60),
         }
         
         _envs = build_subtask_envs(
