@@ -136,6 +136,10 @@ if __name__ == '__main__':
     elif args.task_set == 'full_eval_set':
         train_set = FULL_EVAL_SET
         test_set = FULL_EVAL_SET
+    elif args.task_set == 'random_100_eval_set':
+        random.shuffle(FULL_EVAL_SET)
+        train_set = FULL_EVAL_SET[0:100]
+        test_set = FULL_EVAL_SET[0:100]
     else:
         raise ValueError(f"Invalid task set: {args.task_set}")
 
