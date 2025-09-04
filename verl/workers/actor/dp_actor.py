@@ -43,7 +43,6 @@ if is_cuda_available:
 elif is_npu_available:
     from transformers.integrations.npu_flash_attention import index_first_axis, pad_input, rearrange, unpad_input
 
-import numpy as np
 
 __all__ = ["DataParallelPPOActor"]
 
@@ -318,7 +317,7 @@ class DataParallelPPOActor(BasePPOActor):
         if self.config.shuffle_ppo_step_data:
             indices = list(range(len(data)))
             random.shuffle(indices)
-            data.reorder(np.array(indices, dtype=np.int32))
+            data.reorder(torch.tensor(indices, dtype=torch.long))
 
         # make sure we are in training mode
         self.actor_module.train()

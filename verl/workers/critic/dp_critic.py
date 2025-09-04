@@ -43,7 +43,6 @@ if is_cuda_available:
 elif is_npu_available:
     from transformers.integrations.npu_flash_attention import pad_input, unpad_input, rearrange, index_first_axis
 
-import numpy as np
     
 logger = logging.getLogger(__file__)
 logger.setLevel(os.getenv("VERL_LOGGING_LEVEL", "WARN"))
@@ -185,7 +184,7 @@ class DataParallelPPOCritic(BasePPOCritic):
         if self.config.shuffle_ppo_step_data:
             indices = list(range(len(data)))
             random.shuffle(indices)
-            data.reorder(np.array(indices, dtype=np.int32))
+            data.reorder(torch.tensor(indices, dtype=torch.long))
 
         # make sure we are in training mode
         self.critic_module.train()
