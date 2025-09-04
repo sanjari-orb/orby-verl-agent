@@ -843,6 +843,8 @@ class RayPPOTrainer:
         """Create placement groups for environment workers.
         
         Creates one placement group per environment name with 1 CPU each.
+        Head node (identified by IsHead=True) gets up to 8 placement groups, 
+        remaining groups are distributed evenly across other nodes.
         
         Args:
             env_names: List of environment names
@@ -860,17 +862,57 @@ class RayPPOTrainer:
                 placement_groups = self._validation_placement_groups
             
             nodes = ray.nodes()
-            node_names = [node["NodeID"] for node in nodes]
-            for node_name in node_names:
-                print(f"Node: {node_name}")
 
+            # Find the head node using IsHead attribute
+            main_node = None
+            other_nodes = []
+            
+            for node in nodes:
+                if node["Resources"].get("node:__internal_head__") == 1:
+                    main_node = node["NodeID"]
+                else:
+                    other_nodes.append(node["NodeID"])
+            
+            print(f"Main node (head): {main_node}")
+            print(f"Other nodes: {other_nodes}")
+            
+            # Calculate distribution: main node gets up to 8, others get the rest
+            main_node_max_groups = self.config.env.get('main_node_max_envs', 8)
+            total_envs = len(env_names)
+            
+            if total_envs <= main_node_max_groups:
+                # All groups go to main node if total is <= 8
+                main_node_groups = total_envs
+                other_node_groups = 0
+            else:
+                # Main node gets max 8, rest distributed among other nodes
+                main_node_groups = main_node_max_groups
+                remaining_groups = total_envs - main_node_max_groups
+                other_node_groups = remaining_groups
+            
+            print(f"Placement group distribution: main node ({main_node}) gets {main_node_groups} groups, "
+                  f"other nodes get {other_node_groups} groups")
+            
+            # Create placement groups
             for i, env_name in enumerate(env_names):
+                if i < main_node_groups:
+                    # Assign to main node
+                    target_node = main_node
+                else:
+                    # Assign to other nodes in round-robin fashion
+                    if other_nodes:
+                        other_node_index = (i - main_node_groups) % len(other_nodes)
+                        target_node = other_nodes[other_node_index]
+                    else:
+                        # Fallback to main node if no other nodes
+                        target_node = main_node
+                
                 # Create a placement group with 1 CPU for each environment
                 pg = ray.util.placement_group(
                     bundles=[{"CPU": 1}],
                     strategy="STRICT_PACK",
                     name=f"subtask_{'train' if is_training else 'val'}_env_{i}_{env_name}",
-                    _soft_target_node_id=node_names[i % len(node_names)]
+                    _soft_target_node_id=target_node
                 )
                 placement_groups.append(pg)
             
