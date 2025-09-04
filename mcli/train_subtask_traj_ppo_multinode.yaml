@@ -17,7 +17,8 @@ command: |
   EXPERIMENT_NAME=SET YOUR EXPERIMENT NAME HERE
 
   # sva v4 checkpoint
-  BASE_MODEL=s3://orby-osu-va/verl-checkpoints/subtask_sft/sft_sva_v4_exp_1_Qwen2.5-VL-7B_38k_subtask_executor_unified_data_bs_128_lr_1e-5/global_step_297/
+  # BASE_MODEL=s3://orby-osu-va/verl-checkpoints/subtask_sft/sft_sva_v4_exp_1_Qwen2.5-VL-7B_38k_subtask_executor_unified_data_bs_128_lr_1e-5/global_step_297/
+  BASE_MODEL=s3://orby-osu-va/verl-checkpoints/subtask_sft/SFT-All-Docker-SVAV4-LR1e5-7B-Run-1/global_step_393/
 
   # Training parameters
   NUM_NODES=4
