@@ -4,7 +4,7 @@ image: mosaicml/pytorch # default image
 
 compute:
   gpus: 32
-  cluster: r18z1p1
+  cluster: r8z13p1
   gpu_type: h100_80gb
 
 command: |
@@ -54,7 +54,14 @@ command: |
   SHUFFLE_PPO_STEP_DATA=True
 
   # PPO epochs within each training step.
-  PPO_EPOCHS=2
+  PPO_EPOCHS=4
+
+  # We have two epoch settings: 1) replicate the dataset in prepare_subtask.py; 2) replicate the dataset in the training code.
+  # For the first case, we need to set PREPARE_EPOCHS to a large value and set TRAINER_TOTAL_EPOCHS to 1.
+  # For the second case, we need to set TRAINER_TOTAL_EPOCHS to a large value and set PREPARE_EPOCHS to 1.
+  # We use the first case for now, as trainer will drop the last incomplete batch for each epoch (see prepare_subtask.py for more details).
+  PREPARE_EPOCHS=50
+  TRAINER_TOTAL_EPOCHS=1
 
   # Tensor model parallel size, set to 1 for 7B, 4 for 72B.
   TENSOR_MODEL_PARALLEL_SIZE=1
@@ -69,7 +76,6 @@ command: |
 
   ENGINE=vllm
   WANDB_PROJECT_NAME=verl_agent_subtask
-  RANDOM_SEED=2025
   
   # "auto" or the checkpoint path to resume from
   RESUME_MODE=auto
@@ -80,28 +86,27 @@ command: |
   export HF_HUB_ENABLE_HF_TRANSFER=1
   export AGENT_VERSION=sva_v4
   export PLOT_COORDINATES=False
-  export DATA_SEED=1
+  export RANDOM_SEED=42
   export PPO_GAMMA=1.0
   export PPO_LAMBDA=0.95
-  export ACTOR_LEARNING_RATE=5e-7
+  export ACTOR_LEARNING_RATE=5e-6
   export CRITIC_LEARNING_RATE=1e-5
   export CRITIC_WARMUP_STEPS=5
   export ENV_MAX_STEPS=10
   export TRAINER_TEST_FREQ=-1
   export TRAINER_SAVE_FREQ=40
   export ROLLOUT_TEMPERATURE=0.6
-  export INVALID_ACTION_PENALTY_COEF=5
+  export INVALID_ACTION_PENALTY_COEF=2
   export SET_INVALID_ACTION_VALUE_TO_ZERO=False
   export APPLY_INVALID_ACTION_PENALTY=True
-  export TRAINER_TOTAL_EPOCHS=25
   export ACTOR_LR_WARMUP_STEPS_RATIO=0.0
   export ACTOR_WARMUP_STYLE='cosine'
   export CRITIC_LR_WARMUP_STEPS_RATIO=0.0
   export CRITIC_WARMUP_STYLE='cosine'
-  export KL_LOSS_COEF=0.05
-  export CLIP_RATIO=0.1
-  export CLIP_RATIO_LOW=0.1
-  export CLIP_RATIO_HIGH=0.1
+  export KL_LOSS_COEF=0.01
+  export CLIP_RATIO=0.2
+  export CLIP_RATIO_LOW=0.2
+  export CLIP_RATIO_HIGH=0.2
 
   # SANITY CHECKS
   if [ -z "$EXPERIMENT_NAME" ] || [ -z "$BASE_MODEL" ]; then
@@ -182,7 +187,9 @@ command: |
   python3 -m examples.data_preprocess.prepare_subtask \
     --task_set $TASK_SET \
     --train_data_size $PREPARE_TRAIN_TASK_SIZE \
-    --val_data_size $PREPARE_VAL_TASK_SIZE
+    --val_data_size $PREPARE_VAL_TASK_SIZE \
+    --random_seed $RANDOM_SEED \
+    --epoch $PREPARE_EPOCHS
 
   # Set network interface for distributed training to avoid cluster-specific issues
   INTERFACE=$(ip route | grep default | awk '{print $5}' | head -1)
@@ -212,7 +219,7 @@ command: |
         data.truncation='error' \
         data.return_raw_chat=True \
         data.shuffle=True \
-        +data.seed=$DATA_SEED \
+        +data.seed=$RANDOM_SEED \
         +data.debug_dir=$DEBUG_DIR \
         actor_rollout_ref.model.path=/checkpoint \
         actor_rollout_ref.actor.optim.lr=$ACTOR_LEARNING_RATE \
@@ -237,6 +244,7 @@ command: |
         actor_rollout_ref.actor.ppo_epochs=$PPO_EPOCHS \
         +actor_rollout_ref.actor.set_invalid_action_value_to_zero=$SET_INVALID_ACTION_VALUE_TO_ZERO \
         +actor_rollout_ref.actor.shuffle_ppo_step_data=$SHUFFLE_PPO_STEP_DATA \
+        +actor_rollout_ref.actor.shuffle_ppo_step_seed=$RANDOM_SEED \
         +actor_rollout_ref.actor.fsdp_config.model_dtype=bfloat16 \
         actor_rollout_ref.rollout.log_prob_micro_batch_size_per_gpu=$PPO_MICRO_BATCH_SIZE_PER_GPU \
         actor_rollout_ref.rollout.tensor_model_parallel_size=$TENSOR_MODEL_PARALLEL_SIZE \
@@ -264,6 +272,7 @@ command: |
         critic.ppo_epochs=$PPO_EPOCHS \
         +critic.model.fsdp_config.model_dtype=bfloat16 \
         +critic.shuffle_ppo_step_data=$SHUFFLE_PPO_STEP_DATA \
+        +critic.shuffle_ppo_step_seed=$RANDOM_SEED \
         algorithm.use_kl_in_reward=False \
         env.env_name=Subtask \
         env.seed=$RANDOM_SEED \

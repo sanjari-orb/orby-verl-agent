@@ -94,6 +94,14 @@ if __name__ == '__main__':
     parser.add_argument('--val_data_size', default=39, type=int)
     parser.add_argument('--random_seed', default=42, type=int)
 
+    # We replicate the dataset with epoch here instead of in the training
+    # code because the last incomplete batch will be dropped in the training.
+    # For a dataset of 63 examples and batch size 32, the last 31 examples will
+    # be dropped for each epoch during training. In total, 31 * epoch examples will
+    # be dropped (almost half of the dataset). Instead, if we replicate the dataset
+    # here, only one last incomplete batch will be dropped.
+    parser.add_argument('--epoch', default=1, type=int)
+
     args = parser.parse_args()
 
     random.seed(args.random_seed)
@@ -127,8 +135,10 @@ if __name__ == '__main__':
         train_set = CHENGS_128_SET[0:args.train_data_size]
         test_set = CHENGS_128_SET[args.train_data_size:args.train_data_size+args.val_data_size]
     elif args.task_set == 'full_train_set':
-        train_set = FULL_TRAIN_SET
-        test_set = FULL_TRAIN_SET
+        train_set = FULL_TRAIN_SET * args.epoch
+        test_set = FULL_TRAIN_SET * args.epoch
+        random.shuffle(train_set)
+        random.shuffle(test_set)
     elif args.task_set == 'train_doc_test_set':
         train_set = TRAIN_DOC_TEST_SET
         test_set = TRAIN_DOC_TEST_SET
@@ -136,12 +146,16 @@ if __name__ == '__main__':
         train_set = DROPDOWN_SET
         test_set = DROPDOWN_SET
     elif args.task_set == 'full_eval_set':
-        train_set = FULL_EVAL_SET
-        test_set = FULL_EVAL_SET
+        train_set = FULL_EVAL_SET * args.epoch
+        test_set = FULL_EVAL_SET * args.epoch
+        random.shuffle(train_set)
+        random.shuffle(test_set)
     elif args.task_set == 'random_eval_set':
         random.shuffle(FULL_EVAL_SET)
-        train_set = FULL_EVAL_SET[0:args.train_data_size]
-        test_set = FULL_EVAL_SET[0:args.val_data_size]
+        train_set = FULL_EVAL_SET[0:args.train_data_size] * args.epoch
+        test_set = FULL_EVAL_SET[0:args.val_data_size] * args.epoch
+        random.shuffle(train_set)
+        random.shuffle(test_set)
     else:
         raise ValueError(f"Invalid task set: {args.task_set}")
 
