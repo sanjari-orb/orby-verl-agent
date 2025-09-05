@@ -24,8 +24,6 @@ from verl.utils.hdfs_io import copy, makedirs
 import argparse
 
 CHENGS_128_SET = [f'browsergym/subtaskbench.online.{i}' for i in range(100, 229) if i != 189]
-#shuffle the CHENGS_128_SET
-random.shuffle(CHENGS_128_SET)
 
 # Full eval set
 FULL_EVAL_SET = [f'browsergym/subtaskbench.online.{i}' for i in range(0, 239) if i != 189]
@@ -94,8 +92,11 @@ if __name__ == '__main__':
     parser.add_argument('--task_index', default=0, type=int)
     parser.add_argument('--train_data_size', default=200, type=int)
     parser.add_argument('--val_data_size', default=39, type=int)
+    parser.add_argument('--random_seed', default=42, type=int)
 
     args = parser.parse_args()
+
+    random.seed(args.random_seed)
 
     if args.task_set == 'legacy_1_task':
         train_set = LEGACY_1_TASK
@@ -122,6 +123,7 @@ if __name__ == '__main__':
         test_set = [test_set[args.task_index]] * 8
     elif args.task_set == 'chengs_128_set':
         # Only split Cheng's dataset for now.
+        random.shuffle(CHENGS_128_SET)
         train_set = CHENGS_128_SET[0:args.train_data_size]
         test_set = CHENGS_128_SET[args.train_data_size:args.train_data_size+args.val_data_size]
     elif args.task_set == 'full_train_set':
