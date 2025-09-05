@@ -72,7 +72,7 @@ class DataParallelPPOActor(BasePPOActor):
             else verl_F.entropy_from_logits
         )
         self.device_name = get_device_name()
-        random.seed(self.config.ppo_step_shuffle_seed)
+        random.seed(self.config.shuffle_ppo_step_seed)
 
     def _forward_micro_batch(self, micro_batch, temperature, calculate_entropy=False) -> Tuple[torch.Tensor, torch.Tensor]:
         """
