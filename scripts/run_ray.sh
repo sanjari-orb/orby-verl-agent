@@ -36,6 +36,5 @@ if [ "$NODE_RANK" = "0" ]; then
 
 else
     # wait for the head node to start
-    sleep 120
-    ray start --address $(host $MASTER_ADDR | awk '/has address/ {print $NF}'):6379  --block
+    RAY_gcs_rpc_server_reconnect_timeout_s=600 ray start --address $(host $MASTER_ADDR | awk '/has address/ {print $NF}'):6379  --block
 fi
