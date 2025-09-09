@@ -113,7 +113,7 @@ SYSTEM_MENU_TRAINING_SET = {
 }
 # fmt: on
 
-NON_SYSTEM_MENU_TRAINING_SET = set(range(0, 1443)) - SYSTEM_MENU_TRAINING_SET
+NON_SYSTEM_MENU_TRAINING_SET = list(set(range(0, 1443)) - SYSTEM_MENU_TRAINING_SET)
 
 
 if __name__ == "__main__":
