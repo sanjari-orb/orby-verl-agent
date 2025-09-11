@@ -1023,10 +1023,12 @@ class RayPPOTrainer:
             try:
                 # Execute multi-turn loop with timeout protection
                 debug_dir = getattr(self.config.data, "debug_dir", None)
-                if debug_dir is not None:
+                if debug_dir is not None and self.global_steps % 5 == 0:
                     debug_dir = os.path.join(
                         debug_dir, f"{mode}/step_{self.global_steps}"
                     )
+                else:
+                    debug_dir = None
 
                 repeated_gen_batch = gen_batch
                 if self.config.env.rollout.n > 1 and is_train:

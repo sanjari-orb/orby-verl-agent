@@ -399,6 +399,7 @@ class TrajectoryCollectorWithModel:
             executor_batch_input = self._prepare_batch_for_generation(
                 executor_batch, gen_batch
             )
+
         with _timer("step1_executor_call_generate", timing_raw):
             executor_batch_output = actor_rollout_wg.generate_sequences(
                 executor_batch_input
