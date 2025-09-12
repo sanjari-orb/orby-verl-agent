@@ -11,37 +11,7 @@ from typing import List
 import argparse
 from difflib import SequenceMatcher
 
-# System menu training set from prepare_subtask.py (task IDs to exclude)
-SYSTEM_MENU_TRAINING_SET = {
-    4, 5, 14, 16, 23, 26, 27, 29, 33, 35, 43, 44, 45, 46, 48, 55, 56, 58, 59, 60, 
-    64, 66, 70, 89, 94, 95, 97, 101, 105, 106, 108, 109, 110, 115, 119, 121, 125, 
-    129, 136, 139, 148, 150, 155, 161, 163, 167, 169, 170, 171, 172, 177, 180, 181, 
-    184, 187, 195, 199, 201, 202, 206, 207, 211, 219, 220, 221, 222, 226, 229, 232, 
-    234, 235, 237, 239, 246, 267, 268, 269, 272, 287, 290, 355, 361, 369, 373, 386, 
-    392, 396, 421, 495, 496, 497, 500, 501, 502, 503, 504, 505, 506, 508, 510, 511, 
-    512, 513, 514, 516, 518, 519, 520, 521, 522, 523, 524, 526, 528, 529, 530, 531, 
-    533, 534, 535, 536, 537, 539, 541, 542, 543, 544, 545, 546, 548, 550, 552, 553, 
-    554, 555, 556, 560, 561, 562, 563, 564, 565, 566, 569, 570, 573, 576, 579, 582, 
-    585, 588, 591, 594, 597, 600, 603, 606, 609, 612, 615, 629, 632, 635, 641, 642, 
-    645, 647, 649, 667, 668, 669, 670, 671, 672, 673, 674, 676, 679, 686, 687, 690, 
-    693, 696, 698, 699, 700, 702, 706, 709, 712, 713, 714, 715, 716, 717, 718, 719, 
-    720, 780, 781, 782, 783, 784, 785, 786, 787, 788, 789, 790, 791, 792, 793, 794, 
-    795, 796, 797, 799, 802, 860, 861, 862, 863, 864, 865, 866, 867, 868, 869, 870, 
-    871, 872, 873, 874, 875, 876, 877, 878, 879, 880, 881, 882, 885, 888, 889, 891, 
-    892, 893, 894, 895, 896, 897, 898, 899, 900, 906, 907, 908, 909, 910, 911, 917, 
-    918, 919, 920, 948, 954, 955, 956, 957, 958, 959, 960, 961, 962, 976, 977, 978, 
-    979, 980, 987, 988, 989, 990, 1075, 1179, 1180, 1181, 1182, 1183, 1184, 1185, 1186, 
-    1187, 1188, 1189, 1190, 1191, 1192, 1193, 1194, 1195, 1203, 1204, 1205, 1206, 1207, 
-    1208, 1209, 1212, 1213, 1214, 1215, 1216, 1228, 1229, 1230, 1231, 1232, 1233, 1234, 
-    1236, 1237, 1238, 1239, 1245, 1246, 1247, 1248, 1249, 1250, 1251, 1253, 1254, 1255, 
-    1256, 1257, 1261, 1262, 1263, 1264, 1267, 1275, 1276, 1277, 1278, 1279, 1280, 1281, 
-    1282, 1283, 1284, 1285, 1286, 1287, 1288, 1289, 1290, 1329, 1393, 1419
-}
-
-# Bad tasks we identified during manual inspection; could be system menu, or bad evaluation etc.
-BAD_TASKS = {
-    889, 718, 268, 832, 1116, 948
-}
+from prepare_subtask import PROBLEMATIC_TRAINING_SET
 
 
 def extract_action_type(goal: str) -> str:
@@ -211,7 +181,7 @@ def main():
     parser.add_argument('--tsv_path', default='train_set.tsv', help='Path to train_set.tsv')
     parser.add_argument('--target_size', type=int, required=True, help='Target dataset size')
     parser.add_argument('--set_name', help='Set name (auto-generated if not provided)')
-    parser.add_argument('--exclude_system_menu', action='store_true', default=True, help='Exclude system menu tasks (default: True)')
+    parser.add_argument('--exclude_problematic', action='store_true', default=True, help='Exclude problematic tasks (default: True)')
     parser.add_argument('--random_seed', type=int, default=42, help='Random seed')
     
     args = parser.parse_args()
@@ -228,10 +198,10 @@ def main():
     df['start url'] = df['start url'].str.strip()
     
     # Exclude system menu tasks by default
-    if args.exclude_system_menu:
-        all_excluded = SYSTEM_MENU_TRAINING_SET.union(BAD_TASKS)
+    if args.exclude_problematic:
+        all_excluded = PROBLEMATIC_TRAINING_SET
         df = df[~df['task id'].isin(all_excluded)]
-        print(f"Excluded {len(SYSTEM_MENU_TRAINING_SET)} system menu tasks and {len(BAD_TASKS)} bad tasks")
+        print(f"Excluded {len(PROBLEMATIC_TRAINING_SET)} problematic tasks")
     
     print(f"Available for sampling: {len(df)} tasks")
     

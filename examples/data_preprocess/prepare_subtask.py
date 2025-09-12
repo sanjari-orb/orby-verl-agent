@@ -20,7 +20,6 @@ import os
 import datasets
 import pandas as pd
 
-from verl.utils.hdfs_io import copy, makedirs
 import argparse
 
 CHENGS_128_SET = [
@@ -90,7 +89,7 @@ EXP_10_NO_SLIDER_SET = [
 ]
 
 # fmt: off
-SYSTEM_MENU_TRAINING_SET = {
+PROBLEMATIC_TRAINING_SET = {
     4, 5, 14, 16, 23, 26, 27, 29, 33, 35, 43, 44, 45, 46, 48, 55, 56, 58, 59, 60, 
     64, 66, 70, 89, 94, 95, 97, 101, 105, 106, 108, 109, 110, 115, 119, 121, 125, 
     129, 136, 139, 148, 150, 155, 161, 163, 167, 169, 170, 171, 172, 177, 180, 181, 
@@ -113,7 +112,11 @@ SYSTEM_MENU_TRAINING_SET = {
     1208, 1209, 1212, 1213, 1214, 1215, 1216, 1228, 1229, 1230, 1231, 1232, 1233, 1234, 
     1236, 1237, 1238, 1239, 1245, 1246, 1247, 1248, 1249, 1250, 1251, 1253, 1254, 1255, 
     1256, 1257, 1261, 1262, 1263, 1264, 1267, 1275, 1276, 1277, 1278, 1279, 1280, 1281, 
-    1282, 1283, 1284, 1285, 1286, 1287, 1288, 1289, 1290, 1329, 1393, 1419
+    1282, 1283, 1284, 1285, 1286, 1287, 1288, 1289, 1290, 1329, 1393, 1419,
+    # date picker tasks with 0 SR:
+    1282, 1283, 1284, 1285, 1286, 1287, 1288, 1289, 1290, 1329, 1393, 1419,  
+    1258, 300, 328, 371, 376, 498, 499, 509, 517, 525, 532, 540, 547, 551, 644, 689, 8,
+    926, 927, 928, 929, 930, 982, 983,
 }
 
 # Generated with create_sampled_sets.py --target_size 128
@@ -132,6 +135,7 @@ TRAIN_SAMPLED_128_SET = [f'browsergym/subtaskbench.online_train.{i}' for i in [
     1201, 1269, 1226, 1252, 1224, 1177, 1322, 1439, 1429, 1435,
     1424, 1371, 1425, 1426, 1401, 1343, 1391, 1431
 ]]
+# fmt: on
 
 # Generated with create_sampled_sets.py --target_size 256
 TRAIN_SAMPLED_256_SET = [f'browsergym/subtaskbench.online_train.{i}' for i in [
@@ -165,16 +169,15 @@ TRAIN_SAMPLED_256_SET = [f'browsergym/subtaskbench.online_train.{i}' for i in [
 
 # fmt: on
 
-NON_SYSTEM_MENU_TRAINING_SET = [
+FILTERED_TRAINING_SET = [
     f"browsergym/subtaskbench.online_train.{i}"
-    for i in set(range(0, 1443)) - SYSTEM_MENU_TRAINING_SET
+    for i in set(range(0, 1443)) - PROBLEMATIC_TRAINING_SET
 ]
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--local_dir", default="~/data/verl-agent/subtask/")
-    parser.add_argument("--hdfs_dir", default=None)
     parser.add_argument("--task_set", default="legacy_1_task", type=str)
     parser.add_argument("--task_index", default=0, type=int)
     parser.add_argument("--train_data_size", default=200, type=int)
@@ -245,15 +248,15 @@ if __name__ == "__main__":
         test_set = FULL_EVAL_SET[0 : args.val_data_size] * args.epoch
         random.shuffle(train_set)
         random.shuffle(test_set)
-    elif args.task_set == "non_system_menu_training_set":
-        train_set = NON_SYSTEM_MENU_TRAINING_SET * args.epoch
-        test_set = NON_SYSTEM_MENU_TRAINING_SET * args.epoch
+    elif args.task_set == "filtered_training_set":
+        train_set = FILTERED_TRAINING_SET * args.epoch
+        test_set = FILTERED_TRAINING_SET * args.epoch
         random.shuffle(train_set)
         random.shuffle(test_set)
-    elif args.task_set == "random_non_system_menu_training_set":
-        random.shuffle(NON_SYSTEM_MENU_TRAINING_SET)
-        train_set = NON_SYSTEM_MENU_TRAINING_SET[0 : args.train_data_size] * args.epoch
-        test_set = NON_SYSTEM_MENU_TRAINING_SET[0 : args.val_data_size] * args.epoch
+    elif args.task_set == "random_filtered_training_set":
+        random.shuffle(FILTERED_TRAINING_SET)
+        train_set = FILTERED_TRAINING_SET[0 : args.train_data_size] * args.epoch
+        test_set = FILTERED_TRAINING_SET[0 : args.val_data_size] * args.epoch
         random.shuffle(train_set)
         random.shuffle(test_set)
     elif args.task_set == "train_sampled_128_set":
@@ -307,10 +310,6 @@ if __name__ == "__main__":
 
     train_dataset.to_parquet(os.path.join(local_dir, "train.parquet"))
     test_dataset.to_parquet(os.path.join(local_dir, "test.parquet"))
-
-    if hdfs_dir is not None:
-        makedirs(hdfs_dir)
-        copy(src=local_dir, dst=hdfs_dir)
 
     print(
         f"Created subtask dataset with {len(train_dataset)} train samples and {len(test_dataset)} test samples"
