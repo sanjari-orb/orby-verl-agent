@@ -303,7 +303,6 @@ if __name__ == "__main__":
     test_dataset = datasets.Dataset.from_pandas(pd.DataFrame(test_data))
 
     local_dir = args.local_dir
-    hdfs_dir = args.hdfs_dir
 
     # Ensure local directory exists
     os.makedirs(local_dir, exist_ok=True)
