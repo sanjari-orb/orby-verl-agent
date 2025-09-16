@@ -69,7 +69,7 @@ from verl.utils.torch_functional import masked_mean
 from verl.utils.tracking import ValidationGenerationsLogger
 from verl.workers.rollout.async_server import AsyncLLMServerManager
 from gigpo import core_gigpo
-from verl.utils.fs import upload_local_file_to_s3
+from verl.utils.fs import upload_local_file_to_s3, copy_to_local
 
 from agent_system.multi_turn_rollout import (
     TrajectoryCollector,
