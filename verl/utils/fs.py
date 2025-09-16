@@ -43,7 +43,7 @@ def is_non_local(path):
     Returns:
         bool: True if the path is an HDFS path, False otherwise.
     """
-    return path.startswith(_HDFS_PREFIX)
+    return path.startswith(_HDFS_PREFIX) or path.startswith(_S3_PREFIX)
 
 
 def md5_encode(path: str) -> str:
