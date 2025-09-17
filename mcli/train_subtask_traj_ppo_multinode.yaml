@@ -226,7 +226,7 @@ command: |
         data.filter_overlong_prompts=False \
         data.truncation='error' \
         data.return_raw_chat=True \
-        data.shuffle=True \
+        data.shuffle=$SHUFFLE_DATASET \
         +data.seed=$RANDOM_SEED \
         +data.debug_dir=$DEBUG_DIR \
         actor_rollout_ref.model.path=/checkpoint \
