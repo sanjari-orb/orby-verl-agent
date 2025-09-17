@@ -765,6 +765,7 @@ class RayPPOTrainer:
                 "gen_batch_size", self.config.data.train_batch_size
             ),
             num_workers=self.config.data.get("dataloader_num_workers", 8),
+            shuffle=self.config.data.get("shuffle", True),
             drop_last=True,
             collate_fn=collate_fn,
             sampler=train_sampler,
