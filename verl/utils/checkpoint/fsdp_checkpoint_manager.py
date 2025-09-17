@@ -73,7 +73,7 @@ class FSDPCheckpointManager(BaseCheckpointManager):
             checkpoint_contents=checkpoint_contents,
         )
 
-    def load_checkpoint(self, local_path: str, hdfs_path: str = None, del_local_after_load=False):
+    def load_checkpoint(self, local_path: str, hdfs_path: str = None, del_local_after_load=False, load_optimizer=True):
         """
         Load an FSDP checkpoint for this rank.
 
@@ -85,6 +85,7 @@ class FSDPCheckpointManager(BaseCheckpointManager):
             local_path: Directory with per-rank checkpoint files.
             hdfs_path: Unused (for API compatibility).
             del_local_after_load: Remove local files after loading.
+            load_optimizer: Load optimizer from checkpoint.
         """
         if local_path is None:
             return
@@ -116,7 +117,8 @@ class FSDPCheckpointManager(BaseCheckpointManager):
         optim_cfg = ShardedOptimStateDictConfig(offload_to_cpu=True if is_cuda_available else False)
         with get_fsdp_state_ctx(self.model, StateDictType.SHARDED_STATE_DICT, state_dict_cfg, optim_cfg):
             self.model.load_state_dict(model_state_dict)
-            if self.optimizer is not None:
+            if self.optimizer is not None and load_optimizer:
+                print(f"[rank-{self.rank}]: Loading optimizer from checkpoint")
                 self.optimizer.load_state_dict(optimizer_state_dict)
         # recover random state
         if "rng" in extra_state_dict:

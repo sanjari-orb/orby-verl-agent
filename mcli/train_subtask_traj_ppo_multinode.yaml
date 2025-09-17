@@ -80,6 +80,7 @@ command: |
   # "auto" or the checkpoint path to resume from
   RESUME_MODE=auto
   # RESUME_MODE=s3://orby-llm/debug_output/multiturn_ppo_subtask/full_eval_set_overfit_run2/checkpoints/global_step_100
+  LOAD_OPTIMIZER=True
 
   # Environment variables from run_subtask_ppo.yaml
   export HYDRA_FULL_ERROR=1
@@ -299,6 +300,7 @@ command: |
         trainer.test_freq=$TRAINER_TEST_FREQ \
         trainer.total_epochs=$TRAINER_TOTAL_EPOCHS \
         +trainer.s3_checkpoint_dir=$S3_CHECKPOINT_DIR \
+        +trainer.load_optimizer=$LOAD_OPTIMIZER \
         trainer.resume_mode=$RESUME_MODE \
         trainer.val_before_train=False $@ | grep -o "raysubmit_[a-zA-Z0-9]*" | xargs -I{} ray job logs --follow {}
     ray stop
