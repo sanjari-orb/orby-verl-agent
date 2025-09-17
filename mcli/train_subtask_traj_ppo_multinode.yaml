@@ -94,6 +94,8 @@ command: |
   export CRITIC_LEARNING_RATE=1e-5
   export CRITIC_WARMUP_STEPS=5
   export ENV_MAX_STEPS=10
+  # Whether to shape the reward by step by discounting
+  export REWARD_SHAPE_BY_STEP=True
   export TRAINER_TEST_FREQ=-1
   export TRAINER_SAVE_FREQ=10
   export ROLLOUT_TEMPERATURE=0.6
@@ -280,6 +282,7 @@ command: |
         env.env_name=Subtask \
         env.seed=$RANDOM_SEED \
         env.max_steps=$ENV_MAX_STEPS \
+        +env.reward_shape_by_step=$REWARD_SHAPE_BY_STEP \
         +env.env_kwargs.headless=true \
         +env.env_kwargs.viewport_width=1280 \
         +env.env_kwargs.viewport_height=859 \

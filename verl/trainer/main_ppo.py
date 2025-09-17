@@ -139,10 +139,21 @@ class TaskRunner:
         else:
             raise NotImplementedError
 
-        reward_fn = reward_manager_cls(tokenizer=tokenizer, num_examine=0, normalize_by_length=False)
+        reward_fn = reward_manager_cls(
+            tokenizer=tokenizer, 
+            num_examine=0, 
+            normalize_by_length=False, 
+            reward_shape_by_step=config.env.get("reward_shape_by_step", True), 
+            max_steps=config.env.max_steps)
 
         # Note that we always use function-based RM for validation
-        val_reward_fn = reward_manager_cls(tokenizer=tokenizer, num_examine=1, normalize_by_length=False)
+        val_reward_fn = reward_manager_cls(
+            tokenizer=tokenizer, 
+            num_examine=1,
+            normalize_by_length=False,
+            reward_shape_by_step=config.env.get("reward_shape_by_step", True),
+            max_steps=config.env.max_steps,
+        )
 
         resource_pool_manager = ResourcePoolManager(resource_pool_spec=resource_pool_spec, mapping=mapping)
 

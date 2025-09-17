@@ -21,11 +21,12 @@ class EpisodeRewardManager:
     """The reward manager.
     """
 
-    def __init__(self, tokenizer, num_examine, normalize_by_length=False, reward_shape_by_step=True) -> None:
+    def __init__(self, tokenizer, num_examine, normalize_by_length=False, reward_shape_by_step=True, max_steps=15) -> None:
         self.tokenizer = tokenizer
         self.num_examine = num_examine  # the number of batches of decoded responses to print to the console
         self.normalize_by_length = normalize_by_length
         self.reward_shape_by_step = reward_shape_by_step
+        self.max_steps = max_steps
 
     def __call__(self, data: DataProto, return_dict=False):
         """We will expand this function gradually based on the available datasets"""
@@ -78,7 +79,7 @@ class EpisodeRewardManager:
             if self.normalize_by_length:
                 score = episode_rewards / episode_lengths
             elif self.reward_shape_by_step:
-                score = episode_rewards * (1 - (episode_lengths - step_index - 1) / 15)
+                score = episode_rewards * (1 - (episode_lengths - step_index - 1) / self.max_steps)
             else:
                 score = episode_rewards
             reward_tensor[i, valid_response_length - 1] = torch.tensor(score, dtype=torch.float32, device=prompt_ids.device)
