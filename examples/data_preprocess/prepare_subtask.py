@@ -269,6 +269,16 @@ if __name__ == "__main__":
         test_set = TRAIN_SAMPLED_256_SET * args.epoch
         random.shuffle(train_set)
         random.shuffle(test_set)
+    elif args.task_set == "train_sampled_256_and_dev_set":
+        train_set = (TRAIN_SAMPLED_256_SET + FULL_EVAL_SET) * args.epoch
+        test_set = (TRAIN_SAMPLED_256_SET + FULL_EVAL_SET) * args.epoch
+        random.shuffle(train_set)
+        random.shuffle(test_set)
+    elif args.task_set == "train_and_dev_set":
+        train_set = (FILTERED_TRAINING_SET + FULL_EVAL_SET) * args.epoch
+        test_set = (FILTERED_TRAINING_SET + FULL_EVAL_SET) * args.epoch
+        random.shuffle(train_set)
+        random.shuffle(test_set)
     else:
         raise ValueError(f"Invalid task set: {args.task_set}")
 
