@@ -175,6 +175,14 @@ FILTERED_TRAINING_SET = [
 ]
 
 
+def shuffle_dataset_with_epoch_boundaries(dataset, epoch):
+    shuffled_dataset = []
+    for _ in range(epoch):
+        random.shuffle(dataset)
+        shuffled_dataset.extend(dataset)
+    return shuffled_dataset
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--local_dir", default="~/data/verl-agent/subtask/")
@@ -238,47 +246,37 @@ if __name__ == "__main__":
         train_set = DROPDOWN_SET
         test_set = DROPDOWN_SET
     elif args.task_set == "full_eval_set":
-        train_set = FULL_EVAL_SET * args.epoch
-        test_set = FULL_EVAL_SET * args.epoch
-        random.shuffle(train_set)
-        random.shuffle(test_set)
+        train_set = shuffle_dataset_with_epoch_boundaries(FULL_EVAL_SET, args.epoch)
+        test_set = shuffle_dataset_with_epoch_boundaries(FULL_EVAL_SET, args.epoch)
     elif args.task_set == "random_eval_set":
         random.shuffle(FULL_EVAL_SET)
-        train_set = FULL_EVAL_SET[0 : args.train_data_size] * args.epoch
-        test_set = FULL_EVAL_SET[0 : args.val_data_size] * args.epoch
-        random.shuffle(train_set)
-        random.shuffle(test_set)
+        train_set = FULL_EVAL_SET[0 : args.train_data_size]
+        test_set = FULL_EVAL_SET[0 : args.val_data_size]
+        train_set = shuffle_dataset_with_epoch_boundaries(train_set, args.epoch)
+        test_set = shuffle_dataset_with_epoch_boundaries(test_set, args.epoch)
     elif args.task_set == "filtered_training_set":
-        train_set = FILTERED_TRAINING_SET * args.epoch
-        test_set = FILTERED_TRAINING_SET * args.epoch
-        random.shuffle(train_set)
-        random.shuffle(test_set)
+        train_set = shuffle_dataset_with_epoch_boundaries(FILTERED_TRAINING_SET, args.epoch)
+        test_set = shuffle_dataset_with_epoch_boundaries(FILTERED_TRAINING_SET, args.epoch)
     elif args.task_set == "random_filtered_training_set":
         random.shuffle(FILTERED_TRAINING_SET)
-        train_set = FILTERED_TRAINING_SET[0 : args.train_data_size] * args.epoch
-        test_set = FILTERED_TRAINING_SET[0 : args.val_data_size] * args.epoch
-        random.shuffle(train_set)
-        random.shuffle(test_set)
+        train_set = FILTERED_TRAINING_SET[0 : args.train_data_size]
+        test_set = FILTERED_TRAINING_SET[0 : args.val_data_size]
+        train_set = shuffle_dataset_with_epoch_boundaries(train_set, args.epoch)
+        test_set = shuffle_dataset_with_epoch_boundaries(test_set, args.epoch)
     elif args.task_set == "train_sampled_128_set":
-        train_set = TRAIN_SAMPLED_128_SET * args.epoch
-        test_set = TRAIN_SAMPLED_128_SET * args.epoch
-        random.shuffle(train_set)
-        random.shuffle(test_set)
+        train_set = shuffle_dataset_with_epoch_boundaries(TRAIN_SAMPLED_128_SET, args.epoch)
+        test_set = shuffle_dataset_with_epoch_boundaries(TRAIN_SAMPLED_128_SET, args.epoch)
     elif args.task_set == "train_sampled_256_set":
-        train_set = TRAIN_SAMPLED_256_SET * args.epoch
-        test_set = TRAIN_SAMPLED_256_SET * args.epoch
-        random.shuffle(train_set)
-        random.shuffle(test_set)
+        train_set = shuffle_dataset_with_epoch_boundaries(TRAIN_SAMPLED_256_SET, args.epoch)
+        test_set = shuffle_dataset_with_epoch_boundaries(TRAIN_SAMPLED_256_SET, args.epoch)
     elif args.task_set == "train_sampled_256_and_dev_set":
-        train_set = (TRAIN_SAMPLED_256_SET + FULL_EVAL_SET) * args.epoch
-        test_set = (TRAIN_SAMPLED_256_SET + FULL_EVAL_SET) * args.epoch
-        random.shuffle(train_set)
-        random.shuffle(test_set)
+        combined = TRAIN_SAMPLED_256_SET + FULL_EVAL_SET
+        train_set = shuffle_dataset_with_epoch_boundaries(combined, args.epoch)
+        test_set = shuffle_dataset_with_epoch_boundaries(combined, args.epoch)
     elif args.task_set == "train_and_dev_set":
-        train_set = (FILTERED_TRAINING_SET + FULL_EVAL_SET) * args.epoch
-        test_set = (FILTERED_TRAINING_SET + FULL_EVAL_SET) * args.epoch
-        random.shuffle(train_set)
-        random.shuffle(test_set)
+        combined = FILTERED_TRAINING_SET + FULL_EVAL_SET
+        train_set = shuffle_dataset_with_epoch_boundaries(combined, args.epoch)
+        test_set = shuffle_dataset_with_epoch_boundaries(combined, args.epoch)        
     else:
         raise ValueError(f"Invalid task set: {args.task_set}")
 

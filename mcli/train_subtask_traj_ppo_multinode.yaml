@@ -60,8 +60,11 @@ command: |
   # For the first case, we need to set PREPARE_EPOCHS to a large value and set TRAINER_TOTAL_EPOCHS to 1.
   # For the second case, we need to set TRAINER_TOTAL_EPOCHS to a large value and set PREPARE_EPOCHS to 1.
   # We use the first case for now, as trainer will drop the last incomplete batch for each epoch (see prepare_subtask.py for more details).
-  PREPARE_EPOCHS=1
-  TRAINER_TOTAL_EPOCHS=20
+  # In current setting, we replicate and shuffle the dataset in prepare_subtask.py, while keeping the epoch boundary,
+  # so we don't need to shuffle the dataset in the training code.
+  PREPARE_EPOCHS=20
+  TRAINER_TOTAL_EPOCHS=1
+  SHUFFLE_DATASET=False
 
   # Tensor model parallel size, set to 1 for 7B, 4 for 72B.
   TENSOR_MODEL_PARALLEL_SIZE=1
