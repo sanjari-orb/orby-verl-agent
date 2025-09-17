@@ -63,7 +63,7 @@ class BaseCheckpointManager:
         self.rank = torch.distributed.get_rank()
         self.world_size = torch.distributed.get_world_size()
 
-    def load_checkpoint(self, local_path: str, hdfs_path: str = None, del_local_after_load: bool = False):
+    def load_checkpoint(self, local_path: str, hdfs_path: str = None, del_local_after_load: bool = False, load_optimizer: bool = True):
         raise NotImplementedError
 
     def save_checkpoint(self, local_path: str, hdfs_path: str = None, global_step: int = 0, max_ckpt_to_keep: int = None):
