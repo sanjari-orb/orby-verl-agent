@@ -248,4 +248,4 @@ class AsyncvLLMServer(AsyncServerBase):
     async def sleep(self):
         # TODO: https://github.com/vllm-project/vllm/issues/17103
         await self.engine.reset_prefix_cache()
-        await self.engine.sleep()
+        await self.engine.sleep(level=2)
