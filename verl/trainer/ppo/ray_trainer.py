@@ -1037,10 +1037,22 @@ class RayPPOTrainer:
                     print(
                         f"Repeated gen_batch from size {original_size} to {len(repeated_gen_batch)} (rollout.n={self.config.env.rollout.n}) for {mode}"
                     )
+                    uid_batch = []
+                    for i in range(len(repeated_gen_batch)):
+                        if i % self.config.env.rollout.n == 0:
+                            uid = str(uuid.uuid4())
+                        uid_batch.append(uid)
+                    uid_batch = np.array(uid_batch, dtype=object)
+                else:  # no env grouping, set all to the same uid
+                    uid = str(uuid.uuid4())
+                    uid_batch = np.array(
+                        [uid for _ in range(len(repeated_gen_batch))], dtype=object
+                    )
 
                 # Split batch using make_iterator API
                 world_size = self.config.env.get('concurrent_envs', actor_rollout_wg.world_size)
                 batch_size = len(repeated_gen_batch)
+                repeated_gen_batch.non_tensor_batch["uid"] = uid_batch
 
                 # Ensure batch size is divisible by world_size
                 if batch_size % world_size != 0:
@@ -1801,7 +1813,6 @@ class RayPPOTrainer:
                             is_train=True,
                             timing_raw=timing_raw,
                         )
-
                     if self.config.algorithm.adv_estimator == AdvantageEstimator.REMAX:
                         with _timer("gen_max", timing_raw):
                             gen_baseline_batch = deepcopy(gen_batch)

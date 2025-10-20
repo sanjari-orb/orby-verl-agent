@@ -458,6 +458,9 @@ class TrajectoryCollectorWithModel:
         batch_size = len(gen_batch.batch["input_ids"])
 
         # TODO: check correctness for GRPO.
+        # uid_batch is created in ray_trainer.py as there might be sub-batch split
+        # due to # env > # gpu.
+        '''
         if self.config.env.rollout.n > 0:  # env grouping
             uid_batch = []
             for i in range(batch_size):
@@ -470,6 +473,8 @@ class TrajectoryCollectorWithModel:
             uid_batch = np.array(
                 [uid for _ in range(len(gen_batch.batch))], dtype=object
             )
+        '''
+        uid_batch = gen_batch.non_tensor_batch["uid"]
         is_done = np.zeros(batch_size, dtype=bool)
         traj_uid = np.array(
             [str(uuid.uuid4()) for _ in range(batch_size)], dtype=object
